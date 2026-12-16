@@ -1,0 +1,54 @@
+// Build the standalone distribution from local sources without a package manager.
+import { readFile, writeFile } from "node:fs/promises";
+const at = (path) => new URL("../" + path, import.meta.url);
+const text = async (path) =>
+  (await readFile(at(path), "utf8"))
+    .replace(/^\uFEFF/, "")
+    .replace(/\r\n/g, "\n");
+const modules = [
+  "web/matter.mjs",
+  "studio/catalog.mjs",
+  "studio/icons.mjs",
+  "studio/viewport.mjs",
+  "studio/agent.mjs",
+  "studio/studio.mjs",
+];
+const [page, css, license, runtime, wasm, ...parts] = await Promise.all([
+  text("studio/index.html"),
+  text("studio/skin.css"),
+  text("web/LICENSE-Go.txt"),
+  text("web/wasm_exec.js"),
+  readFile(at("web/matter.wasm")),
+  ...modules.map(text),
+]);
+// Inline in dependency order so the file also works without a local server.
+const inline = (js) => js.replace(/<\/script/gi, "<\\/script");
+const payload = `const wasmBytes = Uint8Array.from(atob('${wasm.toString("base64")}'), ch => ch.charCodeAt(0));`;
+const js = parts
+  .map((source, i) => {
+    let body = source
+      .replace(/^import\s+(?:\{[^}]*\}\s+from\s+)?['"][^'"]+['"];?\s*$/gm, "")
+      .replace(/^export\s+\{[^}]*\};?\s*$/gm, "")
+      .replace("export async function initMatter", "async function initMatter");
+    if (i === 0)
+      body = body.replace(
+        /bytes\s*\?\?\s*\(?await moduleBytes\(\)\)?/,
+        "bytes ?? wasmBytes",
+      );
+    if (/^(?:import |export )/m.test(body))
+      throw new Error("Unbundled import/export: " + modules[i]);
+    return body;
+  })
+  .join("\n");
+if (!js.includes("bytes ?? wasmBytes"))
+  throw new Error("Wasm loader has changed");
+const scripts = `<script>/* Go LICENSE\n${license}\n*/\n${inline(runtime)}</script>\n<script type="module">\n${payload}\n${inline(js)}\n</script>`;
+const output = page
+  .replace(
+    '<link rel="stylesheet" href="skin.css">',
+    () => `<style>${css}</style>`,
+  )
+  .replace('<script type="module" src="studio.mjs"></script>', () => scripts);
+if (!output.includes(payload) || !output.includes(css))
+  throw new Error("Missing Studio template placeholder");
+await writeFile(at("Matter Studio.html"), output);

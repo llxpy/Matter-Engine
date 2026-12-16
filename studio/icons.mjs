@@ -1,0 +1,40 @@
+const paths = {
+  file: "M5 3h9l5 5v13H5z M14 3v6h5 M8 14h8 M12 10v8",
+  folder: "M2 19V5h7l3 3h9v11z M2 11h19",
+  save: "M4 3h13l4 4v14H3V3z M8 3v6h8V3 M8 21v-8h8v8",
+  undo: "M8 5 3 10l5 5 M3 10h11a6 6 0 0 1 6 6v3",
+  redo: "M16 5l5 5-5 5 M21 10H10a6 6 0 0 0-6 6v3",
+  select: "M4 3l6 18 3-8 8-3z",
+  move: "M2 12h20 M12 2v20 M6 8l-4 4 4 4 M18 8l4 4-4 4 M8 6l4-4 4 4 M8 18l4 4 4-4",
+  pan: "M7 13V5a1.5 1.5 0 0 1 3 0v6-8a1.5 1.5 0 0 1 3 0v8-7a1.5 1.5 0 0 1 3 0v8-5a1.5 1.5 0 0 1 3 0v9l-3 5H9l-6-8c-1-2 1-3 2-2z",
+  play: "M6 3l14 9-14 9z",
+  pause: "M6 4h4v16H6z M14 4h4v16h-4z",
+  stop: "M5 5h14v14H5z",
+  step: "M5 4l11 8-11 8z M19 4v16",
+  help: "M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0 M9 9a3 3 0 1 1 4 3c-1 .4-1 1-1 2 M12 17h.1",
+  layers: "M2 7l10-5 10 5-10 5z M2 12l10 5 10-5 M2 17l10 5 10-5",
+  plus: "M5 12h14 M12 5v14",
+  minus: "M5 12h14",
+  search: "M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0 M15 15l6 6",
+  cube: "M12 2l9 5v10l-9 5-9-5V7z M3 7l9 5 9-5 M12 12v10",
+  grid: "M3 3h18v18H3z M9 3v18 M15 3v18 M3 9h18 M3 15h18",
+  wire: "M12 2 22 8l-4 12H6L2 8z M12 2v12l6 6 M12 14l-6 6 M2 8l10 6 10-6",
+  focus:
+    "M3 9V3h6 M15 3h6v6 M21 15v6h-6 M3 15v6h6 M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0",
+  home: "M3 10l9-8 9 8 M5 9v12h5v-7h4v7h5V9",
+  sliders: "M3 7h7 M14 7h7 M3 17h11 M18 17h3 M10 4h4v6h-4z M14 14h4v6h-4z",
+  box: "M3 7l9-5 9 5v10l-9 5-9-5z M3 7l9 5 9-5 M12 12v10 M8 5l9 5",
+  terminal: "M4 6l6 6-6 6 M12 18h8",
+  close: "M5 5l14 14 M5 19 19 5",
+  down: "M6 9l6 6 6-6",
+  right: "M9 6l6 6-6 6",
+  copy: "M9 8h12v13H9z M5 16H3V3h12v2",
+  trash: "M3 6h18 M9 3h6 M6 6l1 15h10l1-15 M10 10v7 M14 10v7",
+  rotate: "M3 12a9 9 0 1 0 3-7L3 9 M3 3v6h6",
+  brush: "M4 21l5-1c3-1 4-4 2-6s-5-1-6 2z M10 13 19 3l2 2-9 10",
+  bolt: "M13 2 4 14h7l-1 8 10-13h-8z",
+};
+function icon(name) {
+  return `<svg aria-hidden="true" viewBox="0 0 24 24" fill="${["play", "pause", "stop", "step"].includes(name) ? "currentColor" : "none"}" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[name]}"/></svg>`;
+}
+export { icon };

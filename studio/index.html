@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Matter Studio</title>
+<link rel="stylesheet" href="skin.css">
+</head>
+<body>
+<header>
+ <span class="logo"><svg viewBox="0 0 32 32"><path fill="#aaffdd" d="M16 1 30 9 16 17 2 9z"/><path fill="#54dbac" d="M2 12 14.5 19v13L2 25z"/><path fill="#319e8a" d="M30 12 17.5 19v13L30 25z"/><path fill="#1e282a" d="m16 6 5 3-5 3-5-3z"/></svg>Matter <b>Studio</b></span>
+ <span class="separator"></span><input id="name" aria-label="场景名称" readonly><small id="saved"></small>
+ <div class="fill"></div>
+ <button id="new" data-icon="file">新建</button><button id="open" data-icon="folder">打开</button><button id="save" class="solid" data-icon="save">保存场景</button>
+ <input id="file" type="file" accept=".json,application/json" hidden>
+</header>
+<div class="toolbar">
+ <div class="tools"><button id="undo" title="撤销 Ctrl+Z" data-icon="undo"></button><button id="redo" title="重做 Ctrl+Y" data-icon="redo"></button><span class="separator"></span>
+ <button data-tool="select" title="选择 Q" data-icon="select"></button><button data-tool="pan" title="平移 H" data-icon="pan"></button></div>
+ <div class="transport"><button id="play" title="运行 / 停止 · 空格" data-icon="play">运行</button><button id="pause" title="暂停 / 继续" data-icon="pause" disabled></button><button id="step" title="单步推进一个逻辑时刻" data-icon="step"></button></div>
+ <div class="modes"><span id="mode">编辑模式</span><span class="separator"></span><button id="help" title="操作指南" data-icon="help"></button></div>
+</div>
+<main>
+ <aside class="tree"><div class="heading"><i data-icon="layers"></i>层级<span class="fill"></span></div>
+ <label class="search"><i data-icon="search"></i><input id="filter" placeholder="查找对象" aria-label="查找对象"></label>
+ <div id="items"></div></aside>
+ <section class="viewport">
+  <canvas id="stage" tabindex="0" aria-label="三维场景"></canvas>
+  <div class="viewbar"><span data-icon="cube">场景</span><span class="separator"></span><button id="grid" title="地面网格 G" data-icon="grid"></button><button id="wire" title="线框显示" data-icon="wire"></button><button id="focus" title="聚焦选中对象 F" data-icon="focus"></button><button id="home" title="完整视野" data-icon="home"></button></div>
+  <div id="gizmo" title="拖动画面可旋转视角"></div>
+  <div id="notice" role="status"></div><div id="viewHint">正在启动引擎…</div>
+  <div id="nav"><button id="zoomOut" title="缩小" data-icon="minus"></button><span id="percent"></span><button id="zoomIn" title="放大" data-icon="plus"></button></div>
+ </section>
+ <aside class="inspector"><div class="heading"><i data-icon="sliders"></i>检查器<span class="fill"></span><small>只读</small></div><div id="inspect"></div></aside>
+ <section class="dock"><div class="tabs"><button data-tab="chat" data-icon="bolt" class="current">AI 创作</button><button data-tab="console" data-icon="terminal">控制台</button><span id="messages"></span><span class="fill"></span><button id="config" data-icon="sliders">连接模型</button></div>
+ <div id="chat"><div id="thread" role="log"></div>
+ <div class="composer"><textarea id="prompt" rows="2" aria-label="创作指令" maxlength="5000" placeholder="描述你想做的改动，例如：把选中的木桥旋转 90 度，再给两岸的草地铺一层雪。"></textarea><div class="line"><span id="context" class="cut"></span><span class="fill"></span><small>Enter 发送 · Shift + Enter 换行</small><button class="solid" id="send">发送</button></div></div></div>
+ <div id="console" hidden></div></section>
+</main>
+<footer><i class="dot"></i><span id="status">启动中</span><span class="separator"></span><span id="counts"></span><span class="fill"></span><span id="cursor"></span><span class="separator"></span>Matter Engine 0.2</footer>
+<dialog id="dialog"><div class="heading"><strong id="dialogTitle"></strong><div class="fill"></div><button id="close" data-icon="close" title="关闭"></button></div><article id="dialogContent"></article></dialog>
+<noscript>请启用 JavaScript 和 WebAssembly。</noscript>
+<script type="module" src="studio.mjs"></script>
+</body></html>

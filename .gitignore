@@ -2,7 +2,6 @@
 *.exe
 *.matter
 *.tmp
-/Matter Studio.html
 /dist/
 /.idea/
 /.vscode/

@@ -2,3 +2,5 @@
 *.wasm binary
 *.cmd text eol=crlf
 *.png binary
+Matter[[:space:]]Studio.html -diff -text linguist-generated=true
+web/wasm_exec.js linguist-vendored=true
