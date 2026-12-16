@@ -1,7 +1,8 @@
+import { coastScene, verifyCoast, coastConfig } from "./coast.mjs";
 import { patterns, validateLook, validateFields, uiFields } from "./look.mjs";
 import { prefabs, footprint } from "./catalog.mjs";
 
-const appearanceGuide = `视觉设定也是场景的一部分。使用 {"op":"put","kind":"材质","value":{"名称":"木桥/木板","纹理":"木纹","底色":"#884422","辅色":"#e2b685","尺度":2,"强度":0.6,"粗糙度":0.55,"金属度":0,"自发光":0,"凹凸":0.2,"种子":7}}。材质名称即作用目标，优先级: 实例名/部件名、实例名、独立刚体名、材料名或通用部件名。用户选中了实例时优先用其名称。纹理可选 ${patterns.join("、")}。尺度0.05~64 越大越密，种子0~65535整数，其他数值0~1。微调时保留名称只发变化的部分。remove 以名称恢复默认。材质不改变物理属性。
+const appearanceGuide = `用户明确要求创建写实滨海街区时用 {"op":"coast","value":{"种子":713,"楼栋":9,"棕榈密度":1,"车辆":9,"湿度":0.92,"太阳高度":6,"太阳方位":-23,"雾量":1,"楼高":1,"画质":"高"}} 替换当前场景；已有街区再次使用 coast 仅发变化字段。种子0~2147483647、楼栋3~12、车辆0~18均为整数，棕榈密度0.25~1.6、湿度0~1、太阳高度1~55、太阳方位-85~85、雾量0.15~2、楼高0.6~1.6，画质高或标准。街区是专用透视模式，只支持coast、rename、ui，以及对海景楼 1等楼名、路面、海水、霓虹的材质底色操作，不能使用地格、步骤等指令。视觉设定也是场景的一部分。使用 {"op":"put","kind":"材质","value":{"名称":"木桥/木板","纹理":"木纹","底色":"#884422","辅色":"#e2b685","尺度":2,"强度":0.6,"粗糙度":0.55,"金属度":0,"自发光":0,"凹凸":0.2,"种子":7}}。材质名称即作用目标，优先级: 实例名/部件名、实例名、独立刚体名、材料名或通用部件名。用户选中了实例时优先用其名称。纹理可选 ${patterns.join("、")}。尺度0.05~64 越大越密，种子0~65535整数，其他数值0~1。微调时保留名称只发变化的部分。remove 以名称恢复默认。材质不改变物理属性。
 通过 {"op":"ui","value":{"标题":"溪谷","提示":"点击表面收集粒子","位置":"左上","主题色":"#7ce9c1","面板色":"#142236","文字色":"#ffffff","字号":15,"透明度":0.9,"显示计时":true,"显示进度":true,"目标数量":12,"目标材料":"","完成文案":"收集完成","暂停文字":"暂停","重开文字":"重新开始"}} 局部设置游戏界面与目标。位置为左上/右上/左下/右下，字号12~28，目标数量1~100000。点击外露面收集一颗粒子，目标材料空表示任意材料。可用布尔字段 允许采集 关闭采集。颜色均为 #RRGGBB。禁止输出着色器或 HTML。`;
 const toolSpec = {
   name: "edit_scene",
@@ -17,7 +18,16 @@ const toolSpec = {
           properties: {
             op: {
               type: "string",
-              enum: ["put", "remove", "fill", "cover", "rename", "steps", "ui"],
+              enum: [
+                "put",
+                "remove",
+                "fill",
+                "cover",
+                "rename",
+                "steps",
+                "ui",
+                "coast",
+              ],
             },
             kind: { type: "string" },
             value: {
@@ -114,6 +124,7 @@ function readPlan(response) {
 const coord = (a) =>
   Array.isArray(a) && a.length === 2 && a.every(Number.isSafeInteger);
 function checkScene(s) {
+  if (s.街区 !== undefined) verifyCoast(s);
   validateLook(s);
   let budget = 32768;
   function cost(t) {
@@ -147,6 +158,31 @@ function applyPlan(scene, operations) {
   let selection = ["场景", 0],
     volume = 0;
   for (const { op, kind, value: v, from, to, match } of operations) {
+    if (op === "coast") {
+      const fresh = coastScene(
+        coastConfig(
+          v && typeof v === "object" && !Array.isArray(v)
+            ? { ...s.街区, ...v }
+            : v,
+        ),
+      );
+      if (s.街区) {
+        s.街区 = fresh.街区;
+        s.刚体 = fresh.刚体;
+      } else Object.assign(s, fresh);
+      selection = ["场景", 0];
+      continue;
+    }
+    if (s.街区 && !["ui", "rename"].includes(op)) {
+      if (
+        kind !== "材质" ||
+        !["put", "remove"].includes(op) ||
+        !v ||
+        Object.keys(v).some((k) => !["名称", "底色"].includes(k)) ||
+        !["海水", "霓虹", "路面", ...s.刚体.map((b) => b.名称)].includes(v.名称)
+      )
+        throw Error("街区支持生成参数、UI 与海水、路面、霓虹或建筑底色");
+    }
     if (op === "ui") {
       validateFields(v, uiFields);
       s.界面 = { ...s.界面, ...v };

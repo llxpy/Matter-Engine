@@ -91,6 +91,7 @@ type Instance struct {
 type Scene struct {
 	// Presentation data is interpreted by Studio and the player. The physics
 	// kernel accepts it in project files but keeps it out of world snapshots.
+	Coast     json.RawMessage            `json:"街区,omitempty"`
 	Finishes  []json.RawMessage          `json:"材质,omitempty"`
 	HUD       map[string]json.RawMessage `json:"界面,omitempty"`
 	Name      string                     `json:"名称"`

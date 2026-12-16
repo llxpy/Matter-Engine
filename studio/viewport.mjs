@@ -1,3 +1,4 @@
+import { BayRenderer, bindBay } from "./bay.mjs";
 import { resolveStyle } from "./look.mjs";
 import {
   linkProgram,
@@ -132,6 +133,30 @@ class Viewport {
     }
   }
   mesh(m, scene) {
+    if (scene.街区) {
+      const key = JSON.stringify([scene.街区, scene.材质]);
+      if (this.bay && this.bayKey === key) return;
+      const next = new BayRenderer(this.gl, scene);
+      if (this.bay) {
+        const { eye, yaw, pitch, fov } = this.bay;
+        Object.assign(next, { eye, yaw, pitch, fov });
+      }
+      this.releaseBay?.();
+      this.bay = next;
+      this.bayKey = key;
+      this.snapshot = m;
+      this.rows = [];
+      this.releaseBay = bindBay(next);
+      return;
+    }
+    if (this.bay) {
+      this.releaseBay();
+      this.releaseBay = null;
+      this.bay = null;
+      delete this.canvas.dataset.triangles;
+      delete this.canvas.dataset.quality;
+    }
+
     const gl = this.gl,
       styles = new Map((scene.材质 || []).map((t) => [t.名称, t]));
     this.high = 0;
@@ -162,6 +187,11 @@ class Viewport {
     this.newMesh = true;
   }
   fit(predicate = null, orient = false) {
+    if (this.bay) {
+      if (orient) this.bay.camera(1);
+      this.resize();
+      return;
+    }
     if (orient) {
       this.a = 0.59;
       this.pitch = 0.565;
@@ -214,6 +244,10 @@ class Viewport {
   }
 
   draw(selected = () => false) {
+    if (this.bay) {
+      this.bay.draw();
+      return;
+    }
     this.resize();
     this.camera();
     this.scale = this.base * this.zoom;

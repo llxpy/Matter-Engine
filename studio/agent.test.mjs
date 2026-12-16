@@ -140,3 +140,40 @@ test("a missing or software renderer cannot run a visual session", () => {
     assert.throws(() => hardwareContext(canvas), /硬件显卡/);
   }
 });
+
+import { coastScene, cityGeometry } from "./coast.mjs";
+
+test("the same saved district regenerates identical geometry without external assets", () => {
+  const scene = coastScene({ 种子: 127, 楼栋: 4, 车辆: 2 });
+  const restored = JSON.parse(JSON.stringify(scene));
+  const mesh = cityGeometry(scene);
+  assert.ok(mesh.count > 0 && mesh.count % 3 === 0);
+  assert.ok(mesh.data.every(Number.isFinite));
+  assert.deepEqual(cityGeometry(restored).data, mesh.data);
+  assert.notDeepEqual(coastScene({ ...scene.街区, 种子: 128 }).刚体, scene.刚体);
+  restored.刚体[0].尺寸[2] += 1;
+  assert.throws(() => checkScene(restored), /街区建筑/);
+});
+
+test("a coast plan replaces the previous world and later edits retain unmentioned settings", () => {
+  const coast = (value) => ({ op: "coast", value });
+  const first = applyPlan(island(), [
+    coast({ 种子: 77, 楼栋: 6 }),
+    { op: "ui", value: { 标题: "潮汐" } },
+    { op: "put", kind: "材质", value: { 名称: "霓虹", 底色: "#ff88cc" } },
+  ]).scene;
+  checkScene(first);
+  assert.equal(first.地格.length, 0);
+  const next = applyPlan(first, [coast({ 湿度: 0.3, 楼栋: 8 })]).scene;
+  checkScene(next);
+  assert.deepEqual(next.刚体.slice(0, 6), first.刚体);
+  assert.equal(next.刚体.length, 8);
+  assert.equal(next.街区.种子, 77);
+  assert.equal(next.界面.标题, "潮汐");
+  assert.deepEqual(next.材质, first.材质);
+  const before = structuredClone(next);
+  for (const bad of [{ 湿度: 1.1 }, { 楼栋: 2.5 }, { 车辆: 99 }, null, []]) {
+    assert.throws(() => applyPlan(next, [coast({ 种子: 0 }), coast(bad)]));
+  }
+  assert.deepEqual(next, before);
+});

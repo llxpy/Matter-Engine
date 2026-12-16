@@ -1,6 +1,9 @@
 import { physicalScene, validateLook } from "./look.mjs";
 import { footprint } from "./catalog.mjs";
 import { initMatter } from "../web/matter.mjs";
+import { verifyCoast } from "./coast.mjs";
+import { BayRenderer, bindBay } from "./bay.mjs";
+import { hardwareContext } from "./raster.mjs";
 import { Viewport } from "./viewport.mjs";
 const hudCSS = `#hud{position:absolute;z-index:3;width:max-content;max-width:min(360px,80%);padding:1em 1.15em;border:1px solid #ffffff23;border-radius:14px;box-shadow:0 6px 24px #080e1a40;line-height:1.48;overflow-wrap:anywhere;backdrop-filter:blur(12px);user-select:none;font-family:'Segoe UI','Microsoft YaHei',sans-serif}
 #hud[hidden],#hud [hidden]{display:none}#hud strong{display:block;font-size:1.24em;letter-spacing:.02em}#hud p{margin:.4em 0;font-size:.9em;max-width:23em}#hud aside{display:flex;justify-content:space-between;flex-direction:row;gap:14px;background:none;margin-top:.7em;font-variant-numeric:tabular-nums}#hud progress{display:block;width:100%;height:6px;margin:.5em 0 .85em;accent-color:var(--ink);border:none;background:#ffffff29;border-radius:6px;overflow:hidden}#hud progress::-webkit-progress-bar{background:transparent}#hud progress::-webkit-progress-value{background:var(--ink)}#hud button{display:inline-flex;font:inherit;font-size:.86em;min-height:0;padding:.4em .9em;border-radius:7px;border:0;background:#ffffff18;color:inherit;cursor:pointer;margin:0 .5em 0 0}#hud #restart{background:var(--ink);color:#101821}#hud button:hover{filter:brightness(1.16)}#hud #result{color:var(--ink);font-weight:600}`;
@@ -132,6 +135,34 @@ class GameRun {
 }
 async function launchGame(scene) {
   validateLook(scene);
+  if (scene.街区) {
+    verifyCoast(scene);
+    const canvas = document.getElementById("stage");
+    canvas.tabIndex = 0;
+    const bay = new BayRenderer(hardwareContext(canvas), scene);
+    bay.draw();
+    bindBay(bay);
+    document.title = scene.名称;
+    const hud = document.getElementById("hud");
+    const ui = gameUI(scene);
+    mountHUD(
+      hud,
+      ui,
+      () => {
+        bay.high = !bay.high;
+        bay.renderShadow();
+        bay.draw();
+      },
+      () => {
+        bay.camera(1);
+        bay.draw();
+      },
+    )(0, 0, false);
+    hud.querySelector("#toggle").textContent = "切换画质 · G";
+    hud.querySelector("#restart").textContent = "初始机位";
+    hud.hidden = true;
+    return;
+  }
   const canvas = document.getElementById("stage"),
     view = new Viewport(canvas);
   view.grid = false;

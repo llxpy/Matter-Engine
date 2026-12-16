@@ -879,3 +879,18 @@ article .line button {
     display: none;
   }
 }
+
+.city .viewport :is(#gizmo, #nav, .viewbar),
+.city [data-tool],
+.city .transport {
+  display: none;
+}
+.city #viewHint {
+  background: #121c2acc;
+  padding: 6px 10px;
+  border-radius: 5px;
+  color: #dce9ef;
+}
+.city .preview #viewHint {
+  display: none;
+}

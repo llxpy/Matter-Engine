@@ -1,3 +1,4 @@
+import { coastScene } from "./coast.mjs";
 import { physicalScene } from "./look.mjs";
 import { gameUI, GameRun, mountHUD } from "./player.mjs";
 import { exportGame } from "./export.mjs";
@@ -152,7 +153,10 @@ function compile(scene, verifySteps = false) {
   }
 }
 function applyLook(next) {
-  if (JSON.stringify(doc.材质) !== JSON.stringify(next.材质))
+  if (
+    JSON.stringify(doc.材质) !== JSON.stringify(next.材质) ||
+    JSON.stringify(doc.街区) !== JSON.stringify(next.街区)
+  )
     view.mesh(view.snapshot, next);
   doc = next;
 }
@@ -183,11 +187,13 @@ function openScene(s) {
   redo = [];
   history = [];
   $("thread").replaceChildren();
-  pick = next.实例.length
-    ? ["实例", 0]
-    : next.刚体.length
-      ? ["刚体", 0]
-      : ["场景", 0];
+  pick = next.街区
+    ? ["场景", 0]
+    : next.实例.length
+      ? ["实例", 0]
+      : next.刚体.length
+        ? ["刚体", 0]
+        : ["场景", 0];
   $("filter").value = "";
   view.fit(null, true);
   saveDraft();
@@ -298,6 +304,7 @@ function paint() {
   view.draw(playing || preview ? undefined : selected);
   view.grid = grid;
   view.wire = wire;
+  if (view.bay) return;
   $("percent").textContent = Math.round(view.zoom * 100) + "%";
   const axes = [
     ["X", view.ca, view.sa * view.se, "#ff8e82"],
@@ -309,8 +316,9 @@ function paint() {
 }
 function status() {
   if (playing) hudUpdate?.(runner.count, clock, paused);
-  $("counts").textContent =
-    `${state.统计.Particles.toLocaleString()} 粒子　 ·　${state.统计.Columns} 地格　 ·　${view.rows.length * 2} 三角形`;
+  $("counts").textContent = view.bay
+    ? `${doc.街区.楼栋} 栋 · ${Math.round(view.bay.count / 3).toLocaleString()} 三角形 · 透视光栅`
+    : `${state.统计.Particles.toLocaleString()} 粒子　 ·　${state.统计.Columns} 地格　 ·　${view.rows.length * 2} 三角形`;
   $("status").textContent = playing
     ? `时刻 ${clock}　待执行 ${pending}`
     : "引擎就绪";
@@ -345,6 +353,13 @@ function render() {
     : "拖动旋转　·　中键平移　·　滚轮缩放";
   if (pick[0] !== "场景" && !obj()) pick = ["场景", 0];
   $("stage").parentElement.classList.toggle("preview", preview || playing);
+  document.body.classList.toggle("city", !!view.bay);
+  $("prompt").placeholder = view.bay
+    ? "例如：太阳再低一点，路面半干，楼房增至 11 栋，霓虹改成青色。"
+    : "描述你想创建的场景，例如：生成一条雨后的滨海大道，日落，棕榈树和霓虹灯。";
+  if (view.bay)
+    $("viewHint").textContent =
+      "WASD 移动 · Q/E 升降 · 1–3 机位 · G 画质 · B 测速";
   $("stage").parentElement.classList.toggle("activeGame", playing);
   $("uiPreview").disabled = playing;
   $("uiPreview").classList.toggle("selected", preview || playing);
@@ -446,6 +461,8 @@ function inspect() {
     );
   if (k === "场景" || preview)
     html += section("layers", "游戏 UI", properties(gameUI(doc)));
+  if (doc.街区)
+    html = section("layers", "滨海街区", properties(doc.街区)) + html;
   target.innerHTML = html;
 }
 function setTool(name) {
@@ -465,10 +482,11 @@ function openNew() {
         ["空白场景", "描述要生成的地形和物体"],
         ["松溪浮岛", "包含材料、树木、小屋与桥梁"],
         ["联动工坊", "模型复用、压实与延迟联动"],
+        ["暮湾大道 · 高画质", "自动生成滨海街区、湿路反射与日落光影"],
       ]
         .map(
           ([a, b], i) =>
-            `<button class="outline" data-preset="${i}">${icon(["file", "layers", "bolt"][i])}<span>${a}<small>${b}</small></span></button>`,
+            `<button class="outline" data-preset="${i}">${icon(["file", "layers", "bolt", "cube"][i])}<span>${a}<small>${b}</small></span></button>`,
         )
         .join(""),
   );
@@ -581,10 +599,12 @@ function navigation() {
   const c = $("stage");
   c.oncontextmenu = (e) => e.preventDefault();
   c.onwheel = (e) => {
+    if (view.bay) return;
     e.preventDefault();
     zoom(Math.exp(-e.deltaY * 0.0013));
   };
   c.onpointerdown = (e) => {
+    if (view.bay) return;
     if (drag) return;
     c.focus();
     c.setPointerCapture(e.pointerId);
@@ -603,6 +623,7 @@ function navigation() {
     };
   };
   c.onpointermove = (e) => {
+    if (view.bay) return;
     const p = position(e),
       at = view.gridAt(p);
     $("cursor").textContent = `X ${at[0]}    Z ${at[1]}`;
@@ -631,6 +652,7 @@ function navigation() {
     $("cursor").textContent = "";
   };
   c.onpointerup = (e) => {
+    if (view.bay) return;
     if (!drag || drag.id !== e.pointerId) return;
     const { moved, op, f, button } = drag;
     release();
@@ -663,6 +685,10 @@ function navigation() {
     };
   for (const b of all("[data-tool]")) b.onclick = () => setTool(b.dataset.tool);
   new ResizeObserver(() => {
+    if (view.bay) {
+      view.draw();
+      return;
+    }
     if (!view.w) return;
     const ratio = Math.min(c.clientWidth / view.w, c.clientHeight / view.h);
     view.base *= ratio;
@@ -707,7 +733,9 @@ function controls() {
     const b = e.target.closest("button");
     if (b?.dataset.preset === undefined) return;
     $("dialog").close();
-    replaceScene([() => blankWorld(), island, bench][b.dataset.preset]());
+    replaceScene(
+      [() => blankWorld(), island, bench, coastScene][b.dataset.preset](),
+    );
   };
   $("filter").oninput = tree;
   $("items").onclick = (e) => {
@@ -723,7 +751,9 @@ function controls() {
   $("items").ondblclick = (e) => {
     if (e.target.closest("[data-kind]")) $("focus").click();
   };
-  $("play").onclick = () => (playing ? stop() : start());
+  $("play").onclick = () => {
+    if (!view.bay) playing ? stop() : start();
+  };
   $("pause").onclick = () => {
     if (playing) {
       paused = !paused;
@@ -758,6 +788,7 @@ function controls() {
       if (!e.repeat) $("play").click();
       return;
     }
+    if (view.bay) return;
     if (k === "f") $("focus").click();
     if (k === "g") $("grid").click();
     if (k === "h") setTool("pan");
