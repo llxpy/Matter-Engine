@@ -851,3 +851,31 @@ article .line button {
     display: none;
   }
 }
+
+.viewport.preview :is(.viewbar, #gizmo, #nav, #viewHint) {
+  display: none;
+}
+.viewport.preview:not(.activeGame) #hud {
+  pointer-events: none;
+}
+#gpu {
+  color: var(--mint);
+}
+#notice {
+  z-index: 5;
+}
+@media (max-width: 950px) {
+  #name {
+    width: 95px;
+  }
+  header {
+    gap: 3px;
+    padding-inline: 8px;
+  }
+  header button {
+    padding-inline: 5px;
+  }
+  .modes #mode {
+    display: none;
+  }
+}

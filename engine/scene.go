@@ -89,15 +89,19 @@ type Instance struct {
 	Turns  int         `json:"旋转"`
 }
 type Scene struct {
-	Name      string     `json:"名称"`
-	Materials []Material `json:"材料"`
-	Models    []Template `json:"模型"`
-	Instances []Instance `json:"实例"`
-	Cells     []Column   `json:"地格"`
-	Stores    []Stock    `json:"容器"`
-	Bodies    []Body     `json:"刚体"`
-	Rules     []Rule     `json:"规则"`
-	Steps     []Command  `json:"步骤"`
+	// Presentation data is interpreted by Studio and the player. The physics
+	// kernel accepts it in project files but keeps it out of world snapshots.
+	Finishes  []json.RawMessage          `json:"材质,omitempty"`
+	HUD       map[string]json.RawMessage `json:"界面,omitempty"`
+	Name      string                     `json:"名称"`
+	Materials []Material                 `json:"材料"`
+	Models    []Template                 `json:"模型"`
+	Instances []Instance                 `json:"实例"`
+	Cells     []Column                   `json:"地格"`
+	Stores    []Stock                    `json:"容器"`
+	Bodies    []Body                     `json:"刚体"`
+	Rules     []Rule                     `json:"规则"`
+	Steps     []Command                  `json:"步骤"`
 }
 
 func (t Template) model() (matter.Model, error) {

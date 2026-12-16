@@ -239,6 +239,7 @@ function normalize(s) {
     "刚体",
     "规则",
     "步骤",
+    "材质",
   ])
     s[k] ??= [];
   for (const c of s.地格) c.各层 ??= [];

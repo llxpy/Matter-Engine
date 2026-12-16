@@ -8,8 +8,12 @@ const text = async (path) =>
 const modules = [
   "web/matter.mjs",
   "studio/catalog.mjs",
-  "studio/icons.mjs",
+  "studio/look.mjs",
+  "studio/raster.mjs",
   "studio/viewport.mjs",
+  "studio/player.mjs",
+  "studio/icons.mjs",
+  "studio/export.mjs",
   "studio/agent.mjs",
   "studio/studio.mjs",
 ];
@@ -37,12 +41,13 @@ const js = parts
       );
     if (/^(?:import |export )/m.test(body))
       throw new Error("Unbundled import/export: " + modules[i]);
+    if (modules[i] === "studio/icons.mjs") body = "/* STUDIO_ONLY */\n" + body;
     return body;
   })
   .join("\n");
 if (!js.includes("bytes ?? wasmBytes"))
   throw new Error("Wasm loader has changed");
-const scripts = `<script>/* Go LICENSE\n${license}\n*/\n${inline(runtime)}</script>\n<script type="module">\n${payload}\n${inline(js)}\n</script>`;
+const scripts = `<script id="go-runtime">/* Go LICENSE\n${license}\n*/\n${inline(runtime)}</script>\n<script id="bundle" type="module">\n${payload}\n${inline(js)}\n</script>`;
 const output = page
   .replace(
     '<link rel="stylesheet" href="skin.css">',

@@ -1,3 +1,6 @@
+import { physicalScene } from "./look.mjs";
+import { gameUI, GameRun, mountHUD } from "./player.mjs";
+import { exportGame } from "./export.mjs";
 import { initMatter } from "../web/matter.mjs";
 import { blankWorld, island, bench, normalize, hue } from "./catalog.mjs";
 import { Viewport } from "./viewport.mjs";
@@ -15,7 +18,10 @@ const esc = (x) =>
   );
 import { chatPayload, readPlan, applyPlan, checkScene } from "./agent.mjs";
 const cacheKey = "matter.studio.scene.v1";
-const view = new Viewport($("stage"));
+let view,
+  runner,
+  hudUpdate,
+  preview = false;
 const glyph = {
   实例: "box",
   刚体: "cube",
@@ -25,6 +31,7 @@ const glyph = {
   规则: "bolt",
   模型: "wire",
   场景: "home",
+  材质: "brush",
 };
 const labels = {
   实例: "模型实例",
@@ -35,6 +42,7 @@ const labels = {
   规则: "因果规则",
   模型: "模型模板",
   场景: "世界设置",
+  材质: "程序化材质",
 };
 const folded = new Set(["材料", "模型", "地格", "容器", "规则"]);
 let engine,
@@ -47,8 +55,6 @@ let engine,
 let playing = false,
   paused = false,
   timer,
-  stepIndex = 0,
-  wait = 0,
   clock = 0,
   pending = 0,
   revision = 0,
@@ -109,7 +115,7 @@ function saveDraft() {
 function compile(scene, verifySteps = false) {
   const range = checkScene(scene);
   if (verifySteps && scene.步骤.length) {
-    const trial = engine.create(scene);
+    const trial = engine.create(physicalScene(scene));
     try {
       for (const [i, c] of scene.步骤.entries()) {
         const r = trial.request(c);
@@ -123,7 +129,7 @@ function compile(scene, verifySteps = false) {
       trial.close();
     }
   }
-  const next = engine.create(scene);
+  const next = engine.create(physicalScene(scene));
   try {
     const probe = next.request({ 动作: "状态" });
     if (probe.错误) throw Error(probe.错误);
@@ -131,6 +137,7 @@ function compile(scene, verifySteps = false) {
       ? next.request({ 动作: "网格", 范围: range })
       : { 结果: {} };
     if (mesh.错误) throw Error(mesh.错误);
+    view.mesh(mesh.结果, scene);
     session?.close();
     session = next;
     doc = scene;
@@ -139,11 +146,15 @@ function compile(scene, verifySteps = false) {
     clock = probe.时刻;
     pending = probe.待执行;
     revision = probe.版本;
-    view.mesh(mesh.结果);
   } catch (e) {
     next.close();
     throw e;
   }
+}
+function applyLook(next) {
+  if (JSON.stringify(doc.材质) !== JSON.stringify(next.材质))
+    view.mesh(view.snapshot, next);
+  doc = next;
 }
 function historyPush(h, entry) {
   h.push(entry);
@@ -153,16 +164,21 @@ function restore(from, to) {
   if (busy || playing || !from.length) return;
   historyPush(to, { scene: doc, selection: pick });
   const old = from.pop();
-  compile(old.scene);
+  const preserveCamera =
+    JSON.stringify(physicalScene(old.scene)) ===
+    JSON.stringify(physicalScene(doc));
+  if (preserveCamera) applyLook(old.scene);
+  else compile(old.scene);
   pick = old.selection;
   history = [];
-  view.fit();
+  if (!preserveCamera) view.fit();
   saveDraft();
   render();
 }
 function openScene(s) {
   const next = normalize(s);
   compile(next);
+  preview = false;
   undo = [];
   redo = [];
   history = [];
@@ -206,6 +222,13 @@ function selected(f) {
   const [k, i] = pick,
     o = obj();
   if (!o) return false;
+  if (k === "材质")
+    return (
+      f.Material === o.名称 ||
+      f.Body === o.名称 ||
+      f.Body?.startsWith(o.名称 + "/") ||
+      f.Body?.endsWith("/" + o.名称)
+    );
   if (k === "材料") return f.Material === o.名称;
   if (k === "地格")
     return !f.Body && o.位置[0] === f.Cell.X && o.位置[1] === f.Cell.Z;
@@ -230,7 +253,16 @@ function choose(kind, index = 0, scroll = false) {
 function tree() {
   const term = $("filter").value.trim().toLowerCase();
   let html = `<button class="group ${pick[0] === "场景" ? "selected" : ""}" data-kind="场景" data-i="0">${icon("home")}<span>${esc(doc.名称)}</span></button>`;
-  for (const k of ["实例", "刚体", "地格", "材料", "模型", "容器", "规则"]) {
+  for (const k of [
+    "实例",
+    "刚体",
+    "地格",
+    "材质",
+    "材料",
+    "模型",
+    "容器",
+    "规则",
+  ]) {
     const list = doc[k],
       collapse = !term && folded.has(k);
     let rows = "",
@@ -257,7 +289,15 @@ function tree() {
   $("items").innerHTML = html;
 }
 function paint() {
-  view.draw(selected);
+  const grid = view.grid,
+    wire = view.wire;
+  if (playing || preview) {
+    view.grid = false;
+    view.wire = false;
+  }
+  view.draw(playing || preview ? undefined : selected);
+  view.grid = grid;
+  view.wire = wire;
   $("percent").textContent = Math.round(view.zoom * 100) + "%";
   const axes = [
     ["X", view.ca, view.sa * view.se, "#ff8e82"],
@@ -268,6 +308,7 @@ function paint() {
     `<svg viewBox="0 0 84 84">${axes.map(([l, x, y, c]) => `<path d="M42 42l${26 * x} ${26 * y}" stroke="${c}" stroke-width="2"/><circle cx="${42 + 30 * x}" cy="${42 + 30 * y}" r="8" fill="${c}"/><text x="${42 + 30 * x}" y="${45.6 + 30 * y}" text-anchor="middle" font-family="Arial" font-size="10" font-weight="700" fill="#182129">${l}</text>`).join("")}<circle cx="42" cy="42" r="3.5" fill="#dce4f2"/></svg>`;
 }
 function status() {
+  if (playing) hudUpdate?.(runner.count, clock, paused);
   $("counts").textContent =
     `${state.统计.Particles.toLocaleString()} 粒子　 ·　${state.统计.Columns} 地格　 ·　${view.rows.length * 2} 三角形`;
   $("status").textContent = playing
@@ -282,7 +323,7 @@ function status() {
 function render() {
   $("name").value = doc.名称;
   document.title = doc.名称 + " · Matter Studio";
-  for (const k of ["new", "open", "play", "step", "config"])
+  for (const k of ["new", "open", "play", "step", "config", "export"])
     $(k).disabled = !!busy || (playing && ["new", "open"].includes(k));
   $("undo").disabled = !!busy || playing || !undo.length;
   $("redo").disabled = !!busy || playing || !redo.length;
@@ -303,6 +344,14 @@ function render() {
     ? "停止后还原场景"
     : "拖动旋转　·　中键平移　·　滚轮缩放";
   if (pick[0] !== "场景" && !obj()) pick = ["场景", 0];
+  $("stage").parentElement.classList.toggle("preview", preview || playing);
+  $("stage").parentElement.classList.toggle("activeGame", playing);
+  $("uiPreview").disabled = playing;
+  $("uiPreview").classList.toggle("selected", preview || playing);
+  if (preview && !playing) {
+    mountHUD($("hud"), gameUI(doc), null, null)(0, 0, false);
+  }
+  if (!preview && !playing) $("hud").hidden = true;
   tree();
   inspect();
   status();
@@ -353,7 +402,7 @@ function inspect() {
         .map((l) => value(esc(l.Material), `${l.Qty} 颗 · 密度 ${l.Density}`))
         .join("") || "该格已挖空",
     );
-  } else if (o)
+  } else if (o && k !== "材质")
     html += section(
       "layers",
       "定义",
@@ -374,6 +423,29 @@ function inspect() {
       "运行顺序",
       doc.步骤.map((c, i) => value(String(i + 1), c.动作)).join(""),
     );
+  const finishes = doc.材质.filter(
+    (m) =>
+      m.名称 === o?.名称 ||
+      m.名称.startsWith((o?.名称 ?? "") + "/") ||
+      o?.各层?.some((l) => l.材料 === m.名称),
+  );
+  const properties = (data) =>
+    Object.entries(data)
+      .map(([key, v]) =>
+        field(
+          esc(key),
+          `<span class="value">${typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v) ? `<i class="swatch" style="background:${v}"></i> ` : ""}${esc(typeof v === "boolean" ? (v ? "开" : "关") : v)}</span>`,
+        ),
+      )
+      .join("");
+  if (finishes.length)
+    html += section(
+      "brush",
+      "程序化材质",
+      finishes.map((m) => properties(m)).join("<hr>"),
+    );
+  if (k === "场景" || preview)
+    html += section("layers", "游戏 UI", properties(gameUI(doc)));
   target.innerHTML = html;
 }
 function setTool(name) {
@@ -404,7 +476,7 @@ function openNew() {
 function help() {
   dialog(
     "操作指南",
-    `<p><b>创作</b>连接兼容 OpenAI Chat Completions 的模型。选中物体，输入想要的变化，按 Enter 发送。修改按整轮撤销。</p><p><b>观察</b>拖动旋转，中键平移，滚轮缩放。F 聚焦，G 切换网格。检查器只读。</p><p><b>运行</b>空格开始或停止，停止后还原初态。新建 → 联动工坊可观察延迟联动。</p><p><b>保存</b>Ctrl+S 导出场景初态，Ctrl+Z 撤销，Ctrl+Y 重做。草稿自动保存在本浏览器。</p>`,
+    `<p><b>创作</b>连接兼容 OpenAI Chat Completions 的模型。选中物体，输入想要的变化，按 Enter 发送。修改按整轮撤销。</p><p><b>观察</b>拖动旋转，中键平移，滚轮缩放。F 聚焦，G 切换网格。检查器只读。</p><p><b>运行</b>空格开始或停止，停止后还原初态。新建 → 联动工坊可观察延迟联动。</p><p><b>保存</b>导出游戏可获得离线 HTML；Ctrl+S 导出场景初态，Ctrl+Z 撤销，Ctrl+Y 重做。草稿自动保存在本浏览器。</p>`,
   );
 }
 function replaceScene(s) {
@@ -444,30 +516,15 @@ function refreshState(events = []) {
   }
   cells = [...coords.values()];
   state = request({ 动作: "状态" });
-  view.mesh(cells.length ? request({ 动作: "网格", 范围: cells }) : {});
+  view.mesh(cells.length ? request({ 动作: "网格", 范围: cells }) : {}, doc);
   status();
   paint();
   inspect();
 }
-function scripted() {
-  while (!wait && stepIndex < doc.步骤.length) {
-    const c = doc.步骤[stepIndex++];
-    if (c.动作 === "推进" && c.时长 > 0) {
-      wait = c.时长;
-      break;
-    }
-    const e = request(c);
-    if (e?.指令) refreshState([e]);
-    log("步骤 " + stepIndex + " · " + c.动作);
-  }
-}
 function tick() {
   if (!playing) return;
   try {
-    const events = request({ 动作: "推进", 时长: 1 });
-    if (wait) wait--;
-    if (events?.length) refreshState(events);
-    scripted();
+    runner.tick();
     status();
   } catch (e) {
     paused = true;
@@ -481,12 +538,20 @@ function start(single = false) {
   compile(doc);
   playing = true;
   paused = single;
-  stepIndex = 0;
-  wait = 0;
+  runner = new GameRun(doc, request, refreshState);
+  hudUpdate = mountHUD(
+    $("hud"),
+    runner.ui,
+    () => $("pause").click(),
+    () => {
+      stop();
+      start();
+    },
+  );
   log("已启动独立运行会话。");
   render();
   try {
-    scripted();
+    runner.script();
   } catch (e) {
     paused = true;
     render();
@@ -570,7 +635,14 @@ function navigation() {
     const { moved, op, f, button } = drag;
     release();
     if (!moved && button === 0 && op !== "pan") {
-      choose(...hitInfo(f), true);
+      if (playing && !paused) {
+        try {
+          runner.collect(view, position(e), cells, revision);
+          status();
+        } catch (err) {
+          fail(err);
+        }
+      } else choose(...hitInfo(f), true);
     } else paint();
   };
   $("zoomIn").onclick = () => zoom(1.2);
@@ -604,6 +676,18 @@ function controls() {
   $("help").onclick = help;
   $("new").onclick = openNew;
   $("open").onclick = () => $("file").click();
+  $("uiPreview").onclick = () => {
+    preview = !preview;
+    render();
+  };
+  $("export").onclick = async () => {
+    try {
+      await exportGame(doc);
+      say("已导出独立 HTML 游戏 · 从场景初态开始");
+    } catch (e) {
+      fail(e);
+    }
+  };
   $("save").onclick = download;
   $("file").onchange = async (e) => {
     const file = e.target.files[0];
@@ -821,15 +905,23 @@ async function submit() {
     const { summary, operations } = readPlan(response);
     if (operations.length) {
       const next = applyPlan(before.scene, operations);
-      compile(
-        next.scene,
-        operations.some((o) => o.op === "steps"),
+      const visualOnly = operations.every(
+        (o) =>
+          o.op === "ui" ||
+          (["put", "remove"].includes(o.op) && o.kind === "材质"),
       );
-      pick = next.selection;
+      if (visualOnly) applyLook(next.scene);
+      else
+        compile(
+          next.scene,
+          operations.some((o) => o.op === "steps"),
+        );
+      pick = visualOnly ? before.selection : next.selection;
+      if (operations.some((o) => o.op === "ui")) preview = true;
       historyPush(undo, before);
       redo = [];
       saveDraft();
-      view.fit();
+      if (!visualOnly) view.fit();
       log(`已应用 ${operations.length} 项操作 · ${summary}`);
     }
     history = [
@@ -891,6 +983,8 @@ async function boot() {
     el.insertAdjacentHTML("afterbegin", icon(el.dataset.icon));
     if (el.title) el.setAttribute("aria-label", el.title);
   }
+  view = new Viewport($("stage"));
+  $("gpu").title = $("stage").dataset.gpu;
   engine = await initMatter();
   let restored = false;
   try {
@@ -911,6 +1005,8 @@ async function boot() {
 boot().catch((e) => {
   $("viewHint").textContent = "未能启动引擎";
   $("status").textContent = "启动失败";
+  $("gpu").textContent = "硬件光栅未启动";
+  for (const b of all("button")) b.disabled = true;
   $("notice").textContent = e.message;
   console.error(e);
 });
