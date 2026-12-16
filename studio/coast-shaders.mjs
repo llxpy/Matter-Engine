@@ -1,8 +1,14 @@
+import {interiorShader} from "./interior.mjs";
 // Perspective and sun-space projections share the same meter-scale vertex buffer.
 const coastCamera = `uniform vec3 eye,rightAxis,upAxis,forwardAxis,sun;
-uniform vec2 aperture,res;
+uniform vec2 aperture,res,lens;
 uniform float haze,wetness;
 uniform bool mirror,capture;
+vec4 benchProjection(vec3 p){
+ vec3 v=p-vec3(17.15,2.541,13.32);
+ float d=-v.y;
+ return vec4(v.z*.46,v.x*.76,d*1.032-.099,d);
+}
 vec3 lightSpace(vec3 p){
  vec3 r=normalize(cross(sun,vec3(0,1,0))),u=cross(r,sun);
  p-=vec3(0,3,-20);
@@ -15,16 +21,17 @@ layout(location=1) in vec3 norm;
 layout(location=2) in vec3 rgb;
 layout(location=3) in float mat;
 ${coastCamera}
-uniform bool shadowPass;
+uniform bool shadowPass,localPass;
 out vec3 P,N,A;
 flat out int kind;
 void main(){
  P=pt;N=norm;A=rgb;kind=int(mat+.5);
+ if(localPass){gl_Position=benchProjection(pt);return;}
  if(shadowPass){gl_Position=vec4(lightSpace(pt),1.);return;}
  vec3 q=vec3(pt.x,mirror?-pt.y:pt.y,pt.z)-eye;
  if(kind==12)q+=(rightAxis*norm.x+upAxis*norm.y)*norm.z;
  float z=dot(q,forwardAxis);
- gl_Position=vec4(vec2(dot(q,rightAxis),dot(q,upAxis))/aperture,z*1.00019-.18,z);
+ gl_Position=vec4(vec2(dot(q,rightAxis),dot(q,upAxis))/aperture+lens*z,z*1.00019-.18,z);
 }`;
 const coastAtmos = `
 uniform sampler2D grainTex;
@@ -77,6 +84,7 @@ uniform vec2 vehicles[18];
 uniform int carCount;
 uniform float coatRoughness;
 out vec4 frag;
+${interiorShader}
 // Linear-light GGX lobe with Schlick Fresnel and Smith masking.
 vec3 coatedSurface(vec3 base,vec3 n,vec3 v,vec3 direct,float shade,vec3 diffuse){
  bool glass=kind==13, metal=kind==14;
@@ -112,6 +120,7 @@ void main(){
  vec3 n=normalize(dot(N,v)<0.?-N:N);
  vec3 albedo=A;
  float shade=sunShade(n),facing=max(dot(n,sun),0.);
+ if(kind>=15){frag=vec4(finish(shopLight(n,v,shade,mix(vec3(1.,.62,.34),vec3(1.,.945,.84),smoothstep(.06,.6,sun.y)))),1.);return;}
  float sunset=1.-smoothstep(.06,.6,sun.y);
  vec3 sunColor=mix(vec3(1.,.945,.84),vec3(1.,.62,.38),sunset);
  vec3 diffuse=vec3(.40,.44,.565)*(.82+n.y*.27)+sunColor*shade*facing*.96;

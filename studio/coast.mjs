@@ -1,8 +1,12 @@
 import { coastAdd, coastUnit, coastCross } from "./surface.mjs";
+import { workshop } from "./workshop.mjs";
 import { buildCoupe } from "./coupe.mjs";
 // Meter-scale coastal district. The JSON stores a repeatable plan, not triangle soup.
 const coastDefaults = {
   种子: 713,
+  初始机位: 1,
+  台灯: 1,
+  磨损: 0.8,
   楼栋: 9,
   棕榈密度: 1,
   车辆: 9,
@@ -17,6 +21,9 @@ function coastConfig(input) {
   if (!input || typeof input !== "object" || Array.isArray(input))
     throw Error("街区需要参数对象");
   const bounds = {
+    台灯: [0, 2],
+    磨损: [0, 1],
+    初始机位: [1, 9, true],
     种子: [0, 2147483647, true],
     楼栋: [3, 12, true],
     棕榈密度: [0.25, 1.6],
@@ -83,8 +90,9 @@ function coastScene(input = {}) {
     });
     z -= w + (i % 3 === 0 ? 9 : 3);
   }
+  const name = cfg.初始机位 >= 6 ? "七号维修间" : "暮湾大道";
   return {
-    名称: "暮湾大道",
+    名称: name,
     街区: cfg,
     材料: [],
     模型: [],
@@ -96,8 +104,8 @@ function coastScene(input = {}) {
     刚体: blocks,
     材质: [],
     界面: {
-      标题: "暮湾大道",
-      提示: "WASD 漫游 · 1–5 机位 · B 测速 · H 隐藏",
+      标题: name,
+      提示: "WASD 漫游 · 6 车间 · 7 工台 · 0 微距 · 8 门外 · 9 入口 · B 测速 · H 隐藏",
       位置: "左下",
       字号: 12,
       显示计时: false,
@@ -506,6 +514,16 @@ function cityGeometry(scene) {
       );
     }
   }
+  const shopStart = planes();
+  const occupancy = workshop({
+    box,
+    tube,
+    vertex,
+    lamps,
+    random: coastRandom(cfg.种子 + 714),
+    finish,
+    power: cfg.台灯,
+  });
   const glowStart = planes();
   for (const [p, c, r] of lamps)
     for (const [u, v] of [
@@ -518,6 +536,8 @@ function cityGeometry(scene) {
     ])
       vertex(p, [u, v, r], c, 12);
   return {
+    occupancy,
+    shopStart,
     cars,
     carStart,
     carEnd,

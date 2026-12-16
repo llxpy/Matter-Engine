@@ -1,3 +1,4 @@
+import { workshopLabels } from "./workshop.mjs";
 import { linkProgram, gridVertex, hardwareContext } from "./raster.mjs";
 import { coastVertex, coastSky, coastFragment } from "./coast-shaders.mjs";
 import {
@@ -43,6 +44,8 @@ class BayRenderer {
     gl.bindVertexArray(this.vao);
     const {
       cars,
+      shopStart,
+      occupancy,
       carStart,
       carEnd,
       data,
@@ -57,6 +60,7 @@ class BayRenderer {
       scene.材质?.find((m) => m.名称 === "车漆")?.粗糙度 ?? 0.19,
     );
     this.count = count;
+    this.shopStart = shopStart;
     this.glowStart = glowStart;
     this.groundEnd = groundEnd;
     this.groundDetails = groundDetails;
@@ -94,10 +98,87 @@ class BayRenderer {
       gl.COMPARE_REF_TO_TEXTURE,
     );
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_FUNC, gl.LEQUAL);
-    this.camera(1);
+    this.newTexture(4);
+    gl.texImage2D(
+      gl.TEXTURE_2D,
+      0,
+      gl.RGBA,
+      gl.RGBA,
+      gl.UNSIGNED_BYTE,
+      workshopLabels(),
+    );
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.texParameteri(
+      gl.TEXTURE_2D,
+      gl.TEXTURE_MIN_FILTER,
+      gl.LINEAR_MIPMAP_LINEAR,
+    );
+    const volume = gl.createTexture();
+    this.textures.push(volume);
+    gl.activeTexture(gl.TEXTURE5);
+    gl.bindTexture(gl.TEXTURE_3D, volume);
+    gl.texImage3D(
+      gl.TEXTURE_3D,
+      0,
+      gl.R8,
+      256,
+      128,
+      256,
+      0,
+      gl.RED,
+      gl.UNSIGNED_BYTE,
+      occupancy,
+    );
+    for (const axis of [
+      gl.TEXTURE_WRAP_S,
+      gl.TEXTURE_WRAP_T,
+      gl.TEXTURE_WRAP_R,
+    ])
+      gl.texParameteri(gl.TEXTURE_3D, axis, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(
+      gl.TEXTURE_3D,
+      gl.TEXTURE_MIN_FILTER,
+      gl.LINEAR_MIPMAP_LINEAR,
+    );
+    gl.generateMipmap(gl.TEXTURE_3D);
+    this.camera(this.cfg.初始机位);
     this.updateSun();
     this.renderShadow();
+    this.benchDepth(shopStart);
     this.captureStreet(carStart, carEnd);
+  }
+  // Static perspective shadow, looking down from the task light at the worktop.
+  benchDepth(start) {
+    const g = this.gl,
+      tex = this.newTexture(6),
+      fbo = this.newFrame();
+    g.texStorage2D(g.TEXTURE_2D, 1, g.DEPTH_COMPONENT24, 2048, 2048);
+    g.texParameteri(
+      g.TEXTURE_2D,
+      g.TEXTURE_COMPARE_MODE,
+      g.COMPARE_REF_TO_TEXTURE,
+    );
+    g.bindFramebuffer(g.FRAMEBUFFER, fbo);
+    g.framebufferTexture2D(
+      g.FRAMEBUFFER,
+      g.DEPTH_ATTACHMENT,
+      g.TEXTURE_2D,
+      tex,
+      0,
+    );
+    g.drawBuffers([g.NONE]);
+    g.readBuffer(g.NONE);
+    this.ensure();
+    g.viewport(0, 0, 2048, 2048);
+    g.clear(g.DEPTH_BUFFER_BIT);
+    g.useProgram(this.depth);
+    const local = g.getUniformLocation(this.depth, "localPass");
+    g.uniform1i(local, 1);
+    g.bindVertexArray(this.vao);
+    g.drawArrays(g.TRIANGLES, start, this.glowStart - start);
+    g.bindVertexArray(null);
+    g.uniform1i(local, 0);
+    g.bindFramebuffer(g.FRAMEBUFFER, null);
   }
   // Rasterize the surroundings once per scene; cars cannot reflect themselves.
   captureStreet(carStart, carEnd) {
@@ -199,6 +280,7 @@ class BayRenderer {
     return t;
   }
   dispose() {
+    this.cancelPhoto?.();
     const g = this.gl;
     this.buffers.forEach((t) => g.deleteBuffer(t));
     this.textures.forEach((t) => g.deleteTexture(t));
@@ -215,6 +297,11 @@ class BayRenderer {
       [1.2, 11.6, 22, -0.13, -0.19, 58],
       [2.1, 1.08, 7.55, 0.683, -0.055, 36],
       [-3.0, 1.12, -0.16, -0.75, -0.07, 38],
+      [12.32, 1.685, 11.593, 1.913, 0.027, 55],
+      [15.57, 1.93, 13.84, 1.19, -0.23, 43],
+      [12.76, 1.67, 15.81, -0.812, 0.038, 66],
+      [5.12, 1.56, 10.57, 1.92, 0.092, 57],
+      [16.02, 1.92, 13.83, 1.044, -0.234, 37],
     ][i - 1];
     this.eye = [x, y, z];
     this.yaw = yaw;
@@ -344,13 +431,19 @@ class BayRenderer {
       g.uniform3fv(u(key), v);
     const f = Math.tan((this.fov * Math.PI) / 360);
     g.uniform2f(u("aperture"), (f * this.w) / this.h, f);
+    g.uniform2fv(u("lens"), this.lens ?? [0, 0]);
     g.uniform2f(u("res"), this.w, this.h);
+    g.uniform1f(u("benchPower"), this.cfg.台灯);
+    g.uniform1f(u("patina"), this.cfg.磨损);
     g.uniform1f(u("wetness"), this.cfg.湿度);
     g.uniform1f(u("haze"), this.cfg.雾量);
     for (const [key, v] of Object.entries({
       mirror: +mirror,
       capture: +capture,
       streetEnv: 3,
+      labels: 4,
+      occupancy: 5,
+      benchShadow: 6,
       grainTex: 0,
       mirrorTex: 1,
       shadowTex: 2,
@@ -361,8 +454,8 @@ class BayRenderer {
   pass(mirror) {
     const g = this.gl;
     g.activeTexture(g.TEXTURE1);
-    g.bindTexture(g.TEXTURE_2D, mirror ? this.noise : this.reflection);
-    g.bindFramebuffer(g.FRAMEBUFFER, mirror ? this.mirrorTarget : null);
+    g.bindTexture(g.TEXTURE_2D, mirror || this.lens ? this.noise : this.reflection);
+    g.bindFramebuffer(g.FRAMEBUFFER, mirror || this.lens ? this.mirrorTarget : null);
     g.viewport(0, 0, this.w, this.h);
     g.disable(g.CULL_FACE);
     g.disable(g.DEPTH_TEST);
@@ -372,7 +465,7 @@ class BayRenderer {
     this.setUniforms(this.main, mirror);
     g.enable(g.DEPTH_TEST);
     g.bindVertexArray(this.vao);
-    const start = mirror ? this.groundDetails : 0;
+    const start = this.lens ? this.shopStart : mirror ? this.groundDetails : 0;
     g.drawArrays(g.TRIANGLES, start, this.glowStart - start);
     if (this.high) {
       g.enable(g.BLEND);
@@ -385,6 +478,8 @@ class BayRenderer {
     g.bindVertexArray(null);
   }
   draw() {
+    this.cancelPhoto?.();
+    delete this.canvas.dataset.photo;
     this.resize();
     this.basis();
     if (this.high) this.pass(true);
@@ -397,7 +492,8 @@ class BayRenderer {
     this.pitch = Math.max(-1.38, Math.min(1.38, this.pitch - dy * 0.003));
   }
   walk(keys, dt) {
-    const speed = dt * (keys.has("shift") ? 15 : 5);
+    const speed = dt * (keys.has("shift") ? 12 : this.eye[0] > 10.3 ? 1.55 : 5);
+    const prev = this.eye;
     const delta = (a, b) => speed * (Number(keys.has(a)) - Number(keys.has(b)));
     this.eye = coastAdd(this.eye, this.right, delta("d", "a"));
     this.eye = coastAdd(
@@ -406,7 +502,19 @@ class BayRenderer {
       delta("w", "s"),
     );
     this.eye[1] = Math.max(0.43, Math.min(70, this.eye[1] + delta("e", "q")));
-    this.eye[0] = Math.max(-14.5, Math.min(10.3, this.eye[0]));
+    // Keep the free camera in the aisle; enter and leave only through the open shutter.
+    if (
+      prev[0] <= 10.3 &&
+      (Math.abs(this.eye[2] - 13.5) > 3.23 || this.eye[1] > 3.0)
+    ) {
+      this.eye[0] = Math.min(this.eye[0], 10.3);
+    }
+    if (this.eye[0] > 10.3) {
+      const side = this.eye[0] > 15.33 ? 1.96 : 3.21;
+      this.eye[2] = Math.max(13.5 - side, Math.min(13.5 + side, this.eye[2]));
+      this.eye[1] = Math.min(this.eye[1], this.eye[0] > 11.42 ? 3.82 : 3.0);
+    }
+    this.eye[0] = Math.max(-14.5, Math.min(16.58, this.eye[0]));
     this.eye[2] = Math.max(-205, Math.min(48, this.eye[2]));
   }
 }
@@ -491,6 +599,110 @@ async function compareBay(bay, signal) {
     bay.testing = false;
   }
 }
+// Fixed-focus inspection still. Sample an aperture disk with parallel cameras
+// and off-axis projection, averaging linearised samples in a half-float target.
+function inspectMotor(bay) {
+  bay.camera(10);
+  bay.draw();
+  const g = bay.gl,
+    { eye, w, h } = bay,
+    steps = 40;
+  const state = bay.canvas.dataset;
+  if (!g.getExtension("EXT_color_buffer_float")) {
+    state.photo = "single";
+    return;
+  }
+  if (!bay.photoProgram) {
+    bay.photoProgram = linkProgram(
+      g,
+      gridVertex,
+      `#version 300 es
+    precision highp float;
+    uniform sampler2D imageTex; uniform float weight;out vec4 frag;
+    void main(){vec3 rgb=texelFetch(imageTex,ivec2(gl_FragCoord.xy),0).rgb;
+    frag=vec4(weight>0.?rgb*rgb*weight:sqrt(max(rgb*(-weight),vec3(0.))),1.);}`,
+    );
+    bay.programs.push(bay.photoProgram);
+  }
+  const sum = g.createTexture(),
+    target = g.createFramebuffer();
+  const use = (tex) => {
+    g.activeTexture(g.TEXTURE7);
+    g.bindTexture(g.TEXTURE_2D, tex);
+  };
+  function release() {
+    cancelAnimationFrame(handle);
+    bay.cancelPhoto = null;
+    g.deleteTexture(sum);
+    g.deleteFramebuffer(target);
+  }
+  let handle = 0;
+  {
+    use(sum);
+    g.texStorage2D(g.TEXTURE_2D, 1, g.RGBA16F, w, h);
+    for (const p of [g.TEXTURE_MIN_FILTER, g.TEXTURE_MAG_FILTER])
+      g.texParameteri(g.TEXTURE_2D, p, g.NEAREST);
+  }
+  g.bindFramebuffer(g.FRAMEBUFFER, target);
+  g.framebufferTexture2D(
+    g.FRAMEBUFFER,
+    g.COLOR_ATTACHMENT0,
+    g.TEXTURE_2D,
+    sum,
+    0,
+  );
+  if (g.checkFramebufferStatus(g.FRAMEBUFFER) !== g.FRAMEBUFFER_COMPLETE) {
+    g.bindFramebuffer(g.FRAMEBUFFER, null);
+    release();
+    state.photo = "single";
+    return;
+  }
+  g.clearBufferfv(g.COLOR, 0, new Float32Array(4));
+  g.bindFramebuffer(g.FRAMEBUFFER, null);
+  const program = bay.photoProgram;
+  const blit = (weight) => {
+    g.useProgram(program);
+    g.uniform1i(g.getUniformLocation(program, "imageTex"), 7);
+    g.uniform1f(g.getUniformLocation(program, "weight"), weight);
+    g.drawArrays(g.TRIANGLES, 0, 3);
+  };
+  let i = 0;
+  function sample() {
+    const r = 0.015 * Math.sqrt((((i * 17) % steps) + 0.5) / steps),
+      a = i * 2.39996323,
+      dx = r * Math.cos(a),
+      dy = r * Math.sin(a);
+    bay.eye = coastAdd(coastAdd(eye, bay.right, dx), bay.up, dy);
+    const f = Math.tan((bay.fov * Math.PI) / 360),
+      focus = 1.38;
+    bay.lens = [
+      (dx * h) / (focus * f * w) + ((((i * 0.754877666) % 1) - 0.5) * 2) / w,
+      dy / (focus * f) + ((((i * 0.56984029) % 1) - 0.5) * 2) / h,
+    ];
+    bay.pass(false);
+    bay.lens = null;
+    bay.eye = eye;
+    use(bay.reflection);
+    g.bindFramebuffer(g.FRAMEBUFFER, target);
+    g.disable(g.DEPTH_TEST);
+    g.enable(g.BLEND);
+    g.blendFunc(g.ONE, g.ONE);
+    blit(1 / steps);
+    g.disable(g.BLEND);
+    g.bindFramebuffer(g.FRAMEBUFFER, null);
+    use(sum);
+    blit(-steps / ++i);
+    if (i < steps) handle = requestAnimationFrame(sample);
+    else {
+      release();
+      state.photo = "ready";
+    }
+  }
+  bay.cancelPhoto = release;
+  state.photo = "sampling";
+  handle = requestAnimationFrame(sample);
+}
+
 function bindBay(bay) {
   const c = bay.canvas,
     keys = new Set(),
@@ -538,14 +750,20 @@ function bindBay(bay) {
       return;
     const k = e.key.toLowerCase();
     if (bay.testing) return;
+    if (k === "0" && !e.repeat) {
+      keys.clear();
+      drag = null;
+      inspectMotor(bay);
+      return;
+    }
     if (k === "b" && !e.repeat) {
       keys.clear();
       bay.testing = true;
       compareBay(bay, signal);
       return;
     }
-    if (["1", "2", "3", "4", "5", "home"].includes(k)) {
-      bay.camera(k === "home" ? 1 : +k);
+    if (["1", "2", "3", "4", "5", "6", "7", "8", "9", "home"].includes(k)) {
+      bay.camera(k === "home" ? bay.cfg.初始机位 : +k);
       bay.draw();
     }
     if (k === "h" && !e.repeat && !document.getElementById("items")) {

@@ -154,7 +154,7 @@ async function launchGame(scene) {
         bay.draw();
       },
       () => {
-        bay.camera(1);
+        bay.camera(bay.cfg.初始机位);
         bay.draw();
       },
     )(0, 0, false);

@@ -359,7 +359,7 @@ function render() {
     : "描述你想创建的场景，例如：生成一条雨后的滨海大道，日落，棕榈树和霓虹灯。";
   if (view.bay)
     $("viewHint").textContent =
-      "WASD 移动 · Q/E 升降 · 1–5 机位 · G 画质 · B 测速";
+      "WASD 移动 · Q/E 升降 · 6 车间 · 7 工台 · 0 微距 · 8 街景 · 9 入口 · G 画质 · B 测速";
   $("stage").parentElement.classList.toggle("activeGame", playing);
   $("uiPreview").disabled = playing;
   $("uiPreview").classList.toggle("selected", preview || playing);
@@ -483,10 +483,11 @@ function openNew() {
         ["松溪浮岛", "包含材料、树木、小屋与桥梁"],
         ["联动工坊", "模型复用、压实与延迟联动"],
         ["暮湾大道 · 高画质", "自动生成滨海街区、湿路反射与日落光影"],
+        ["七号维修间", "进入滨海车间，查看机械细节、旧化材质与局部照明"],
       ]
         .map(
           ([a, b], i) =>
-            `<button class="outline" data-preset="${i}">${icon(["file", "layers", "bolt", "cube"][i])}<span>${a}<small>${b}</small></span></button>`,
+            `<button class="outline" data-preset="${i}">${icon(["file", "layers", "bolt", "cube", "layers"][i])}<span>${a}<small>${b}</small></span></button>`,
         )
         .join(""),
   );
@@ -734,7 +735,13 @@ function controls() {
     if (b?.dataset.preset === undefined) return;
     $("dialog").close();
     replaceScene(
-      [() => blankWorld(), island, bench, coastScene][b.dataset.preset](),
+      [
+        () => blankWorld(),
+        island,
+        bench,
+        coastScene,
+        () => coastScene({ 初始机位: 6 }),
+      ][b.dataset.preset](),
     );
   };
   $("filter").oninput = tree;

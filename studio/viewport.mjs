@@ -137,7 +137,7 @@ class Viewport {
       const key = JSON.stringify([scene.街区, scene.材质]);
       if (this.bay && this.bayKey === key) return;
       const next = new BayRenderer(this.gl, scene);
-      if (this.bay) {
+      if (this.bay && this.bay.cfg.初始机位 === next.cfg.初始机位) {
         const { eye, yaw, pitch, fov } = this.bay;
         Object.assign(next, { eye, yaw, pitch, fov });
       }
@@ -188,7 +188,7 @@ class Viewport {
   }
   fit(predicate = null, orient = false) {
     if (this.bay) {
-      if (orient) this.bay.camera(1);
+      if (orient) this.bay.camera(this.bay.cfg.初始机位);
       this.resize();
       return;
     }
