@@ -359,7 +359,7 @@ function render() {
     : "描述你想创建的场景，例如：生成一条雨后的滨海大道，日落，棕榈树和霓虹灯。";
   if (view.bay)
     $("viewHint").textContent =
-      "WASD 移动 · Q/E 升降 · 1–3 机位 · G 画质 · B 测速";
+      "WASD 移动 · Q/E 升降 · 1–5 机位 · G 画质 · B 测速";
   $("stage").parentElement.classList.toggle("activeGame", playing);
   $("uiPreview").disabled = playing;
   $("uiPreview").classList.toggle("selected", preview || playing);

@@ -41,9 +41,21 @@ class BayRenderer {
     );
     this.vao = gl.createVertexArray();
     gl.bindVertexArray(this.vao);
-    const { cars, data, groundEnd, groundDetails, glowStart, count } =
-      cityGeometry(scene);
+    const {
+      cars,
+      carStart,
+      carEnd,
+      data,
+      groundEnd,
+      groundDetails,
+      glowStart,
+      count,
+    } = cityGeometry(scene);
     gatherCars(gl, this.main, cars);
+    gl.uniform1f(
+      gl.getUniformLocation(this.main, "coatRoughness"),
+      scene.材质?.find((m) => m.名称 === "车漆")?.粗糙度 ?? 0.19,
+    );
     this.count = count;
     this.glowStart = glowStart;
     this.groundEnd = groundEnd;
@@ -85,6 +97,89 @@ class BayRenderer {
     this.camera(1);
     this.updateSun();
     this.renderShadow();
+    this.captureStreet(carStart, carEnd);
+  }
+  // Rasterize the surroundings once per scene; cars cannot reflect themselves.
+  captureStreet(carStart, carEnd) {
+    const g = this.gl,
+      size = 512;
+    const probe = g.createTexture(),
+      target = g.createFramebuffer(),
+      depth = g.createRenderbuffer();
+    const saved = {
+      eye: this.eye,
+      w: this.w,
+      h: this.h,
+      fov: this.fov,
+      high: this.high,
+    };
+    this.textures.push(probe);
+    g.activeTexture(g.TEXTURE3);
+    g.bindTexture(g.TEXTURE_CUBE_MAP, probe);
+    g.texStorage2D(g.TEXTURE_CUBE_MAP, 10, g.RGBA8, size, size);
+    g.texParameteri(
+      g.TEXTURE_CUBE_MAP,
+      g.TEXTURE_MIN_FILTER,
+      g.LINEAR_MIPMAP_LINEAR,
+    );
+    g.bindTexture(g.TEXTURE_CUBE_MAP, null);
+    g.bindFramebuffer(g.FRAMEBUFFER, target);
+    g.bindRenderbuffer(g.RENDERBUFFER, depth);
+    g.renderbufferStorage(g.RENDERBUFFER, g.DEPTH_COMPONENT24, size, size);
+    g.framebufferRenderbuffer(
+      g.FRAMEBUFFER,
+      g.DEPTH_ATTACHMENT,
+      g.RENDERBUFFER,
+      depth,
+    );
+    g.activeTexture(g.TEXTURE1);
+    g.bindTexture(g.TEXTURE_2D, this.noise);
+    this.w = this.h = size;
+    this.eye = [4.6, 1.22, 2.6];
+    this.fov = 90;
+    this.high = false;
+    g.viewport(0, 0, size, size);
+    const axes = [
+      [1, 0, 0],
+      [-1, 0, 0],
+      [0, 1, 0],
+      [0, -1, 0],
+      [0, 0, 1],
+      [0, 0, -1],
+    ];
+    try {
+      for (const [i, dir] of axes.entries()) {
+        this.forward = dir;
+        this.up = dir[1] ? [0, 0, dir[1]] : [0, -1, 0];
+        this.right = coastCross(this.up, dir);
+        g.framebufferTexture2D(
+          g.FRAMEBUFFER,
+          g.COLOR_ATTACHMENT0,
+          g.TEXTURE_CUBE_MAP_POSITIVE_X + i,
+          probe,
+          0,
+        );
+        this.ensure();
+        g.clear(g.DEPTH_BUFFER_BIT);
+        g.disable(g.DEPTH_TEST);
+        this.setUniforms(this.sky, false, true);
+        g.drawArrays(g.TRIANGLES, 0, 3);
+        this.setUniforms(this.main, false, true);
+        g.enable(g.DEPTH_TEST);
+        g.bindVertexArray(this.vao);
+        g.drawArrays(g.TRIANGLES, 0, carStart);
+        g.drawArrays(g.TRIANGLES, carEnd, this.glowStart - carEnd);
+        g.bindVertexArray(null);
+      }
+    } finally {
+      g.bindFramebuffer(g.FRAMEBUFFER, null);
+      g.deleteFramebuffer(target);
+      g.deleteRenderbuffer(depth);
+      Object.assign(this, saved);
+    }
+    g.activeTexture(g.TEXTURE3);
+    g.bindTexture(g.TEXTURE_CUBE_MAP, probe);
+    g.generateMipmap(g.TEXTURE_CUBE_MAP);
   }
   newTexture(unit, repeat = false) {
     const g = this.gl,
@@ -118,6 +213,8 @@ class BayRenderer {
       [1.55, 1.46, 12.6, 0.022, 0.084, 62],
       [-8.5, 1.66, 5, 0.79, 0.21, 63],
       [1.2, 11.6, 22, -0.13, -0.19, 58],
+      [2.1, 1.08, 7.55, 0.683, -0.055, 36],
+      [-3.0, 1.12, -0.16, -0.75, -0.07, 38],
     ][i - 1];
     this.eye = [x, y, z];
     this.yaw = yaw;
@@ -233,7 +330,7 @@ class BayRenderer {
     this.right = [Math.cos(a), 0, Math.sin(a)];
     this.up = coastCross(this.right, this.forward);
   }
-  setUniforms(program, mirror) {
+  setUniforms(program, mirror, capture = false) {
     const g = this.gl;
     g.useProgram(program);
     const u = (name) => g.getUniformLocation(program, name);
@@ -252,6 +349,8 @@ class BayRenderer {
     g.uniform1f(u("haze"), this.cfg.雾量);
     for (const [key, v] of Object.entries({
       mirror: +mirror,
+      capture: +capture,
+      streetEnv: 3,
       grainTex: 0,
       mirrorTex: 1,
       shadowTex: 2,
@@ -445,7 +544,7 @@ function bindBay(bay) {
       compareBay(bay, signal);
       return;
     }
-    if (["1", "2", "3", "home"].includes(k)) {
+    if (["1", "2", "3", "4", "5", "home"].includes(k)) {
       bay.camera(k === "home" ? 1 : +k);
       bay.draw();
     }

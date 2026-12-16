@@ -10,6 +10,8 @@ const modules = [
   "studio/catalog.mjs",
   "studio/look.mjs",
   "studio/raster.mjs",
+  "studio/surface.mjs",
+  "studio/coupe.mjs",
   "studio/coast.mjs",
   "studio/coast-shaders.mjs",
   "studio/bay.mjs",

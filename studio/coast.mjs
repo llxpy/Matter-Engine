@@ -1,3 +1,5 @@
+import { coastAdd, coastUnit, coastCross } from "./surface.mjs";
+import { buildCoupe } from "./coupe.mjs";
 // Meter-scale coastal district. The JSON stores a repeatable plan, not triangle soup.
 const coastDefaults = {
   种子: 713,
@@ -95,7 +97,7 @@ function coastScene(input = {}) {
     材质: [],
     界面: {
       标题: "暮湾大道",
-      提示: "WASD 漫游 · 1–3 机位 · B 测速 · H 隐藏",
+      提示: "WASD 漫游 · 1–5 机位 · B 测速 · H 隐藏",
       位置: "左下",
       字号: 12,
       显示计时: false,
@@ -103,20 +105,6 @@ function coastScene(input = {}) {
     },
   };
 }
-const coastAdd = (a, b, k = 1) => [
-  a[0] + k * b[0],
-  a[1] + k * b[1],
-  a[2] + k * b[2],
-];
-const coastCross = (a, b) => [
-  a[1] * b[2] - a[2] * b[1],
-  a[2] * b[0] - a[0] * b[2],
-  a[0] * b[1] - a[1] * b[0],
-];
-const coastUnit = (a) => {
-  const d = Math.hypot(...a) || 1;
-  return a.map((v) => v / d);
-};
 function cityGeometry(scene) {
   const cfg = coastConfig(scene.街区),
     rnd = coastRandom(cfg.种子),
@@ -134,7 +122,7 @@ function cityGeometry(scene) {
     styles.has(key) && styles.get(key).底色
       ? parseInt(styles.get(key).底色.slice(1), 16)
       : base;
-  // Vertex: position, flat normal, sRGB, material ID. Geometry is batched by pass.
+  // Vertex: position, unit normal, sRGB, material ID. Geometry is batched by pass.
   function vertex(a, n, c, k) {
     if (offset + 10 > data.length) {
       const next = new Float32Array(data.length * 2);
@@ -209,7 +197,7 @@ function cityGeometry(scene) {
     cream = 0xf2dfcb,
     hot = 0xffb461,
     pink = finish("霓虹", 0xff416c);
-  // Material IDs: 1 asphalt 2 sea 3 glazing 4 emissive 5 foliage 6 curb 7 paint 8 tower 9 auto 10 concrete.
+  // Material IDs: 1 asphalt 2 sea 3 glazing 4 emissive 5 foliage 6 curb 7 paint 8 tower 9 paint coat 10 concrete 11 bark 12 glow 13 automotive glass 14 metal.
   const planes = () => offset / 10;
   function plane(x, x1, z, z1, y, col, k) {
     quad([x, y, z], [x, y, z1], [x1, y, z1], [x1, y, z], col, k, up);
@@ -244,7 +232,7 @@ function cityGeometry(scene) {
   const cars = Array.from({ length: cfg.车辆 }, (_, i) => [
     [5.83, -6.62, 1.55, -2.67][i % 4],
     i === 0 ? 3 : i === 1 ? -4 : -3 - i * 9 - coastRandom(i + cfg.种子)() * 6,
-    [0xb3152b, 0xc3d4dc, 0x172936, 0xe5c184, 0x263844][i % 5],
+    finish("车漆", [0xb3152b, 0xc3d4dc, 0x172936, 0xe5c184, 0x263844][i % 5]),
     i % 2 === 0 ? -1 : 1,
   ]);
   const groundDetails = planes();
@@ -372,6 +360,41 @@ function cityGeometry(scene) {
       box(x - 0.38, 0.19, t, 0.11, 3.46, 0.11, steel);
       box(x - 1.3, 3.57, t + 1, 0.86, 0.09, 0.22, hot, 4);
     }
+    // Recessed shop bays, fluted column bases, bronze reveals and individual balcony rails.
+    if (i < 5) {
+      const bronze = 0x996f47;
+      for (let t = z + 0.24; t < z + w; t += 3.5) {
+        const span = Math.min(3.5, z + w - t);
+        box(x - 1.62, 0.19, t, 0.51, 0.19, 0.52, steel, 14);
+        box(x - 1.62, 3.37, t, 0.52, 0.18, 0.52, bronze, 14);
+        for (const s of [-1, 1])
+          box(x - 1.844, 0.41, t + s * 0.145, 0.021, 2.93, 0.028, bronze, 14);
+        if (span < 1) continue;
+        box(x - 0.39, 0.19, t + span * 0.5, 0.17, 0.14, span, steel);
+        box(x - 0.39, 2.82, t + span * 0.5, 0.12, 0.067, span, bronze, 14);
+        box(x - 0.38, 0.3, t + span * 0.5, 0.123, 2.52, 0.058, bronze, 14);
+        for (const s of [-1, 1])
+          box(
+            x - 0.47,
+            1.06,
+            t + span * 0.5 + s * 0.103,
+            0.035,
+            0.65,
+            0.026,
+            bronze,
+            14,
+          );
+        for (let j = 0; j < floors; j++) {
+          const y = 4.65 + 3 * j;
+          box(x - 1.24, y + 0.988, t + span / 2, 0.066, 0.05, span, steel, 14);
+          box(x - 0.33, y, t + span / 2, 0.13, 2.53, 0.06, steel);
+          for (let k = 0; k < span; k += 0.245)
+            box(x - 1.237, y, t + k, 0.023, 1, 0.023, steel);
+        }
+      }
+      for (let k = 0; k < 9; k++)
+        box(x - 2.18 + k * 0.243, 3.543, c, 0.197, 0.044, w, 0x835136, 10);
+    }
     if (i < 6) {
       box(x - 0.83, 5, z + w - 0.92, 1.55, 8, 0.49, 0x273347);
       box(x - 1.63, 5, z + w - 0.91, 0.05, 8, 0.53, light, 4);
@@ -433,139 +456,9 @@ function cityGeometry(scene) {
       0x77929a,
       8,
     );
-  function car(x, z, col, front) {
-    const p = (u, y, v) => [x + front * u, y, z + front * v];
-    const cube = (u, y, v, w, h, d, c, k = 0) =>
-      box(...p(u, y, v), w, h, d, c, k);
-    // Longitudinal sections through a coupe, from rear bumper to bonnet.
-    const profile = [
-      [-2.31, 0.76, 0.68, 0.72],
-      [-2.24, 0.92, 0.82, 0.85],
-      [-1.85, 0.989, 0.88, 0.92],
-      [-1.49, 0.99, 0.9, 0.98],
-      [-0.88, 0.974, 0.89, 1.32],
-      [-0.54, 0.96, 0.9, 1.41],
-      [0.33, 0.96, 0.89, 1.41],
-      [1.12, 0.995, 0.855, 0.93],
-      [1.58, 0.998, 0.82, 0.84],
-      [2.14, 0.96, 0.71, 0.75],
-      [2.31, 0.84, 0.6, 0.63],
-    ];
-    let prev;
-    for (const [v, w, b, h] of profile) {
-      const s = [
-        [0, 0.17],
-        [w * 0.92, 0.18],
-        [w, 0.37],
-        [w, b - 0.09],
-        [w * 0.925, b],
-        [w * 0.85, b + 0.016],
-        [w * 0.68, h - 0.04],
-        [w * 0.53, h],
-        [0, h],
-      ];
-      if (prev)
-        for (const side of [-1, 1])
-          for (let i = 0; i < s.length - 1; i++) {
-            const point = (a, j, d) => p(a[j][0] * side, a[j][1], d);
-            const glass =
-              v >= -0.88 &&
-              v <= 1.12 &&
-              (i === 5 || (i > 5 && (v === 1.12 || v === -0.88)));
-            quad(
-              point(s, i, v),
-              point(prev.s, i, prev.v),
-              point(prev.s, i + 1, prev.v),
-              point(s, i + 1, v),
-              glass ? 0x203244 : i === 0 ? 0x15141a : col,
-              glass ? 3 : 9,
-            );
-          }
-      prev = { s, v };
-    }
-    // Lens trim, grille, air intakes, sills and bumper details.
-    cube(0, 0.24, -2.33, 1.64, 0.16, 0.045, 0x101218);
-    cube(0, 0.58, -2.332, 1.66, 0.117, 0.036, 0x310d18);
-    cube(0, 0.637, -2.356, 1.46, 0.016, 0.012, 0xfe1120, 4);
-    cube(0, 0.415, -2.342, 0.58, 0.19, 0.032, 0x121322);
-    cube(0, 0.441, -2.365, 0.407, 0.116, 0.017, 0xe1d6ac);
-    cube(0, 0.544, -1.45, 1.61, 0.44, 0.145, col, 9);
-    cube(0, 0.765, -2.15, 1.69, 0.04, 0.28, col, 9);
-    cube(0, 0.505, 2.32, 1.61, 0.13, 0.029, 0x1a1d23);
-    for (let j = -5; j <= 5; j++)
-      cube(j * 0.098, 0.26, 2.35, 0.018, 0.19, 0.016, 0x63656c, 9);
-    for (const u of [-1, 1]) {
-      cube(0.65 * u, 0.285, 2.325, 0.29, 0.135, 0.045, 0x101119);
-      cube(u * 0.56, 0.61, -2.36, 0.464, 0.045, 0.03, 0xfb1722, 4);
-      cube(u * 0.977, 0.177, 0, 0.063, 0.066, 2.22, 0x151a21);
-      cube(0.617 * u, 0.24, -2.367, 0.187, 0.075, 0.042, 0x939eac, 9);
-      cube(0.617 * u, 0.255, -2.39, 0.157, 0.045, 0.018, 0x08090b);
-      tube(
-        p(u * 0.847, 0.879, 0.929),
-        p(u * 0.664, 1.38, 0.353),
-        0.036,
-        0.045,
-        col,
-        9,
-      );
-      tube(
-        p(u * 0.837, 0.875, -1.258),
-        p(u * 0.656, 1.354, -0.554),
-        0.038,
-        0.061,
-        col,
-        9,
-      );
-      tube(
-        p(u * 0.878, 0.919, -1.26),
-        p(u * 0.878, 0.873, 0.948),
-        0.017,
-        0.016,
-        0x959b9b,
-        9,
-      );
-    }
-    cube(0, 0.18, -2.27, 1.6, 0.53, 0.09, col, 9);
-    cube(0, 0.17, 2.26, 1.74, 0.44, 0.09, col, 9);
-    cube(0, 0.26, 2.32, 1.24, 0.19, 0.04, 0x181925);
-    cube(0, 0.47, -2.33, 0.48, 0.15, 0.015, 0xeee9d8);
-    for (const side of [-1, 1]) {
-      lamps.push(
-        [p(side * 0.58, 0.59, -2.41), 0xff1324, 0.56],
-        [p(side * 0.642, 0.545, 2.4), 0xffe2ae, 0.77],
-      );
-      cube(side * 0.58, 0.575, -2.363, 0.48, 0.019, 0.03, 0xff1d20, 4);
-      cube(side * 0.642, 0.53, 2.354, 0.39, 0.041, 0.05, 0xffebb9, 4);
-      cube(side * 1.008, 0.89, 0.63, 0.235, 0.14, 0.22, col, 9);
-      cube(side * 0.967, 0.74, -0.29, 0.025, 0.042, 0.18, 0xaea99c);
-      tube(
-        p(side * 0.831, 0.86, -0.18),
-        p(side * 0.658, 1.38, -0.19),
-        0.046,
-        0.039,
-        steel,
-      );
-      for (const d of [-1.43, 1.47]) {
-        const axle = (u) => p(side * u, 0.37, d);
-        tube(axle(0.737), axle(1.026), 0.37, 0.37, 0x11121a, 0, 16);
-        tube(axle(1.027), axle(1.032), 0.366, 0.02, 0x191922, 0, 20);
-        tube(axle(1.034), axle(1.036), 0.267, 0.246, 0xb3b0a4, 9, 20);
-        for (let i = 0; i < 9; i++) {
-          const a = (2 * pi * i) / 9;
-          tube(
-            axle(1.04),
-            add(axle(1.04), [0, cos(a), sin(a)], 0.24),
-            0.034,
-            0.016,
-            0xa6a7a6,
-            9,
-            4,
-          );
-        }
-      }
-    }
-  }
-  for (const args of cars) car(...args);
+  const carStart = planes();
+  for (const args of cars) buildCoupe({ vertex, tube, box, lamps }, ...args);
+  const carEnd = planes();
   for (const z of [-16, -98]) {
     tube([7.8, 0.22, z], [7.8, 6.13, z], 0.12, 0.09, steel);
     tube([7.8, 6.1, z], [-2, 6.1, z], 0.1, 0.07, steel);
@@ -626,6 +519,8 @@ function cityGeometry(scene) {
       vertex(p, [u, v, r], c, 12);
   return {
     cars,
+    carStart,
+    carEnd,
     data: data.slice(0, offset),
     groundEnd,
     groundDetails,
