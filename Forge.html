@@ -1,0 +1,1645 @@
+<!doctype html><html lang=zh-CN><meta charset=utf-8><title>Matter Forge · 参数建模</title><style>
+*{box-sizing:border-box}body{margin:0;font:14px 'Microsoft YaHei',sans-serif;color:#23354a;display:grid;grid-template-rows:58px 54px 1fr 34px;height:100vh;min-width:920px;background:#eef3f8}header,nav,footer{display:flex;align-items:center;gap:7px;padding:0 18px;background:white}header{background:#142339;color:white}strong{font:600 20px Segoe UI;letter-spacing:.4px;margin-right:24px}strong b{color:#65dfca}button,input{font:inherit;color:inherit;border:1px solid transparent;border-radius:6px;padding:8px 12px;background:transparent}button{cursor:pointer}button:hover,button.on{background:#e0f0ff;color:#075cbc}header button:hover{background:#314862;color:white}button:disabled{opacity:.35;cursor:default}.primary{background:#1769db;color:white}header .primary{background:#56ddc8;color:#10263a;font-weight:bold}i{flex:1}nav{border-bottom:1px solid #d5dfe9}main{display:grid;grid-template-columns:202px 1fr 258px;min-height:0}aside{background:white;padding:19px 14px;overflow:auto}h3{font-size:13px;color:#64748b;margin:4px 6px 18px}aside button{display:block;text-align:left;width:100%;margin-bottom:5px}hr{border:0;border-top:1px solid #e2e8ef;margin:18px 0}label{display:flex;justify-content:space-between;align-items:center;padding:6px}input{width:108px;background:#f1f5fa;border-color:#dee6ef;font-family:Consolas}section{position:relative;overflow:hidden}canvas,svg{width:100%;height:100%;position:absolute;touch-action:none}svg{background-color:#f6f9fc;background-image:radial-gradient(#bdcada 1px,transparent 1px);background-size:18px 18px;cursor:crosshair}#views,#info,#hint{position:absolute;left:20px;top:19px;background:white;border-radius:8px;box-shadow:0 2px 10px #20304012}#info{left:auto;right:20px;padding:10px;color:#456078}#hint{top:auto;bottom:20px;padding:10px 16px;pointer-events:none}footer,small{color:#637489;font-size:12px;line-height:1.9}footer{border-top:1px solid #d6e1ed}#msg{color:#b43d16}h2{font-size:17px;margin:6px 6px 20px}span{color:#138374}nav em{height:22px;border-right:1px solid #dae0e7;margin:0 6px}[hidden]{display:none!important}@media(max-width:1160px){nav button{padding:6px;font-size:12px}nav small{display:none}} #axes{width:96px;height:92px;top:64px;right:18px;background:#ffffffdd;border-radius:12px;pointer-events:none;font:700 13px Segoe UI;text-anchor:middle;dominant-baseline:central}</style>
+<header><strong><b>◈</b> Matter Forge</strong><button id=fresh>新建</button><button id=openFile>打开</button><input hidden type=file id=file accept=.json><button id=save>保存工程</button><i></i><button id=addBody>＋ 新实体</button><button id=example>示例安装板</button><button class=primary id=exportSTL>导出 STL ↓</button></header>
+<nav><button id=undo>↶ 撤销</button><button id=redo>↷ 重做</button><em></em><button id=rect>▭　矩形草图</button><button id=disk>◯　圆形草图</button><em></em><button id=poly>折线 / 弧</button><button id=sink>散热器</button><button id=pull>⬡　拉伸</button><button id=opening>多边形开口</button><button id=hole>⊙　添加通孔</button><button id=array>⠿　四孔阵列</button><i></i><small>单位　mm</small></nav>
+<main><aside><h3>设计树</h3><div id=tree></div></aside><section id=stage><canvas></canvas><svg hidden></svg><svg id="axes" viewBox="0 0 100 96" role="img" aria-label="XYZ 坐标方向"></svg><div id=views><button id=iso>等轴测</button><button id=topView>俯视</button><button id=front>前视</button><button id=sketch>草图</button></div><div id=info></div><button id=snap style="position:absolute;right:15px;bottom:15px;background:white">吸附 1 mm</button><div id=hint></div></section><aside id=props></aside></main><footer><span id=status></span><div id=msg></div><i></i><div id=stats></div></footer><script type=module>/* earcut 3.0.2
+ISC License
+
+Copyright (c) 2024, Mapbox
+
+Permission to use, copy, modify, and/or distribute this software for any purpose
+with or without fee is hereby granted, provided that the above copyright notice
+and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
+REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND
+FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
+INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS
+OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER
+TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
+THIS SOFTWARE.
+*/
+
+function earcut(data, holeIndices, dim = 2) {
+
+    const hasHoles = holeIndices && holeIndices.length;
+    const outerLen = hasHoles ? holeIndices[0] * dim : data.length;
+    let outerNode = linkedList(data, 0, outerLen, dim, true);
+    const triangles = [];
+
+    if (!outerNode || outerNode.next === outerNode.prev) return triangles;
+
+    let minX, minY, invSize;
+
+    if (hasHoles) outerNode = eliminateHoles(data, holeIndices, outerNode, dim);
+
+    // if the shape is not too simple, we'll use z-order curve hash later; calculate polygon bbox
+    if (data.length > 80 * dim) {
+        minX = data[0];
+        minY = data[1];
+        let maxX = minX;
+        let maxY = minY;
+
+        for (let i = dim; i < outerLen; i += dim) {
+            const x = data[i];
+            const y = data[i + 1];
+            if (x < minX) minX = x;
+            if (y < minY) minY = y;
+            if (x > maxX) maxX = x;
+            if (y > maxY) maxY = y;
+        }
+
+        // minX, minY and invSize are later used to transform coords into integers for z-order calculation
+        invSize = Math.max(maxX - minX, maxY - minY);
+        invSize = invSize !== 0 ? 32767 / invSize : 0;
+    }
+
+    earcutLinked(outerNode, triangles, dim, minX, minY, invSize, 0);
+
+    return triangles;
+}
+
+// create a circular doubly linked list from polygon points in the specified winding order
+function linkedList(data, start, end, dim, clockwise) {
+    let last;
+
+    if (clockwise === (signedArea(data, start, end, dim) > 0)) {
+        for (let i = start; i < end; i += dim) last = insertNode(i / dim | 0, data[i], data[i + 1], last);
+    } else {
+        for (let i = end - dim; i >= start; i -= dim) last = insertNode(i / dim | 0, data[i], data[i + 1], last);
+    }
+
+    if (last && equals(last, last.next)) {
+        removeNode(last);
+        last = last.next;
+    }
+
+    return last;
+}
+
+// eliminate colinear or duplicate points
+function filterPoints(start, end) {
+    if (!start) return start;
+    if (!end) end = start;
+
+    let p = start,
+        again;
+    do {
+        again = false;
+
+        if (!p.steiner && (equals(p, p.next) || area(p.prev, p, p.next) === 0)) {
+            removeNode(p);
+            p = end = p.prev;
+            if (p === p.next) break;
+            again = true;
+
+        } else {
+            p = p.next;
+        }
+    } while (again || p !== end);
+
+    return end;
+}
+
+// main ear slicing loop which triangulates a polygon (given as a linked list)
+function earcutLinked(ear, triangles, dim, minX, minY, invSize, pass) {
+    if (!ear) return;
+
+    // interlink polygon nodes in z-order
+    if (!pass && invSize) indexCurve(ear, minX, minY, invSize);
+
+    let stop = ear;
+
+    // iterate through ears, slicing them one by one
+    while (ear.prev !== ear.next) {
+        const prev = ear.prev;
+        const next = ear.next;
+
+        if (invSize ? isEarHashed(ear, minX, minY, invSize) : isEar(ear)) {
+            triangles.push(prev.i, ear.i, next.i); // cut off the triangle
+
+            removeNode(ear);
+
+            // skipping the next vertex leads to less sliver triangles
+            ear = next.next;
+            stop = next.next;
+
+            continue;
+        }
+
+        ear = next;
+
+        // if we looped through the whole remaining polygon and can't find any more ears
+        if (ear === stop) {
+            // try filtering points and slicing again
+            if (!pass) {
+                earcutLinked(filterPoints(ear), triangles, dim, minX, minY, invSize, 1);
+
+            // if this didn't work, try curing all small self-intersections locally
+            } else if (pass === 1) {
+                ear = cureLocalIntersections(filterPoints(ear), triangles);
+                earcutLinked(ear, triangles, dim, minX, minY, invSize, 2);
+
+            // as a last resort, try splitting the remaining polygon into two
+            } else if (pass === 2) {
+                splitEarcut(ear, triangles, dim, minX, minY, invSize);
+            }
+
+            break;
+        }
+    }
+}
+
+// check whether a polygon node forms a valid ear with adjacent nodes
+function isEar(ear) {
+    const a = ear.prev,
+        b = ear,
+        c = ear.next;
+
+    if (area(a, b, c) >= 0) return false; // reflex, can't be an ear
+
+    // now make sure we don't have other points inside the potential ear
+    const ax = a.x, bx = b.x, cx = c.x, ay = a.y, by = b.y, cy = c.y;
+
+    // triangle bbox
+    const x0 = Math.min(ax, bx, cx),
+        y0 = Math.min(ay, by, cy),
+        x1 = Math.max(ax, bx, cx),
+        y1 = Math.max(ay, by, cy);
+
+    let p = c.next;
+    while (p !== a) {
+        if (p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1 &&
+            pointInTriangleExceptFirst(ax, ay, bx, by, cx, cy, p.x, p.y) &&
+            area(p.prev, p, p.next) >= 0) return false;
+        p = p.next;
+    }
+
+    return true;
+}
+
+function isEarHashed(ear, minX, minY, invSize) {
+    const a = ear.prev,
+        b = ear,
+        c = ear.next;
+
+    if (area(a, b, c) >= 0) return false; // reflex, can't be an ear
+
+    const ax = a.x, bx = b.x, cx = c.x, ay = a.y, by = b.y, cy = c.y;
+
+    // triangle bbox
+    const x0 = Math.min(ax, bx, cx),
+        y0 = Math.min(ay, by, cy),
+        x1 = Math.max(ax, bx, cx),
+        y1 = Math.max(ay, by, cy);
+
+    // z-order range for the current triangle bbox;
+    const minZ = zOrder(x0, y0, minX, minY, invSize),
+        maxZ = zOrder(x1, y1, minX, minY, invSize);
+
+    let p = ear.prevZ,
+        n = ear.nextZ;
+
+    // look for points inside the triangle in both directions
+    while (p && p.z >= minZ && n && n.z <= maxZ) {
+        if (p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1 && p !== a && p !== c &&
+            pointInTriangleExceptFirst(ax, ay, bx, by, cx, cy, p.x, p.y) && area(p.prev, p, p.next) >= 0) return false;
+        p = p.prevZ;
+
+        if (n.x >= x0 && n.x <= x1 && n.y >= y0 && n.y <= y1 && n !== a && n !== c &&
+            pointInTriangleExceptFirst(ax, ay, bx, by, cx, cy, n.x, n.y) && area(n.prev, n, n.next) >= 0) return false;
+        n = n.nextZ;
+    }
+
+    // look for remaining points in decreasing z-order
+    while (p && p.z >= minZ) {
+        if (p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1 && p !== a && p !== c &&
+            pointInTriangleExceptFirst(ax, ay, bx, by, cx, cy, p.x, p.y) && area(p.prev, p, p.next) >= 0) return false;
+        p = p.prevZ;
+    }
+
+    // look for remaining points in increasing z-order
+    while (n && n.z <= maxZ) {
+        if (n.x >= x0 && n.x <= x1 && n.y >= y0 && n.y <= y1 && n !== a && n !== c &&
+            pointInTriangleExceptFirst(ax, ay, bx, by, cx, cy, n.x, n.y) && area(n.prev, n, n.next) >= 0) return false;
+        n = n.nextZ;
+    }
+
+    return true;
+}
+
+// go through all polygon nodes and cure small local self-intersections
+function cureLocalIntersections(start, triangles) {
+    let p = start;
+    do {
+        const a = p.prev,
+            b = p.next.next;
+
+        if (!equals(a, b) && intersects(a, p, p.next, b) && locallyInside(a, b) && locallyInside(b, a)) {
+
+            triangles.push(a.i, p.i, b.i);
+
+            // remove two nodes involved
+            removeNode(p);
+            removeNode(p.next);
+
+            p = start = b;
+        }
+        p = p.next;
+    } while (p !== start);
+
+    return filterPoints(p);
+}
+
+// try splitting polygon into two and triangulate them independently
+function splitEarcut(start, triangles, dim, minX, minY, invSize) {
+    // look for a valid diagonal that divides the polygon into two
+    let a = start;
+    do {
+        let b = a.next.next;
+        while (b !== a.prev) {
+            if (a.i !== b.i && isValidDiagonal(a, b)) {
+                // split the polygon in two by the diagonal
+                let c = splitPolygon(a, b);
+
+                // filter colinear points around the cuts
+                a = filterPoints(a, a.next);
+                c = filterPoints(c, c.next);
+
+                // run earcut on each half
+                earcutLinked(a, triangles, dim, minX, minY, invSize, 0);
+                earcutLinked(c, triangles, dim, minX, minY, invSize, 0);
+                return;
+            }
+            b = b.next;
+        }
+        a = a.next;
+    } while (a !== start);
+}
+
+// link every hole into the outer loop, producing a single-ring polygon without holes
+function eliminateHoles(data, holeIndices, outerNode, dim) {
+    const queue = [];
+
+    for (let i = 0, len = holeIndices.length; i < len; i++) {
+        const start = holeIndices[i] * dim;
+        const end = i < len - 1 ? holeIndices[i + 1] * dim : data.length;
+        const list = linkedList(data, start, end, dim, false);
+        if (list === list.next) list.steiner = true;
+        queue.push(getLeftmost(list));
+    }
+
+    queue.sort(compareXYSlope);
+
+    // process holes from left to right
+    for (let i = 0; i < queue.length; i++) {
+        outerNode = eliminateHole(queue[i], outerNode);
+    }
+
+    return outerNode;
+}
+
+function compareXYSlope(a, b) {
+    let result = a.x - b.x;
+    // when the left-most point of 2 holes meet at a vertex, sort the holes counterclockwise so that when we find
+    // the bridge to the outer shell is always the point that they meet at.
+    if (result === 0) {
+        result = a.y - b.y;
+        if (result === 0) {
+            const aSlope = (a.next.y - a.y) / (a.next.x - a.x);
+            const bSlope = (b.next.y - b.y) / (b.next.x - b.x);
+            result = aSlope - bSlope;
+        }
+    }
+    return result;
+}
+
+// find a bridge between vertices that connects hole with an outer ring and link it
+function eliminateHole(hole, outerNode) {
+    const bridge = findHoleBridge(hole, outerNode);
+    if (!bridge) {
+        return outerNode;
+    }
+
+    const bridgeReverse = splitPolygon(bridge, hole);
+
+    // filter collinear points around the cuts
+    filterPoints(bridgeReverse, bridgeReverse.next);
+    return filterPoints(bridge, bridge.next);
+}
+
+// David Eberly's algorithm for finding a bridge between hole and outer polygon
+function findHoleBridge(hole, outerNode) {
+    let p = outerNode;
+    const hx = hole.x;
+    const hy = hole.y;
+    let qx = -Infinity;
+    let m;
+
+    // find a segment intersected by a ray from the hole's leftmost point to the left;
+    // segment's endpoint with lesser x will be potential connection point
+    // unless they intersect at a vertex, then choose the vertex
+    if (equals(hole, p)) return p;
+    do {
+        if (equals(hole, p.next)) return p.next;
+        else if (hy <= p.y && hy >= p.next.y && p.next.y !== p.y) {
+            const x = p.x + (hy - p.y) * (p.next.x - p.x) / (p.next.y - p.y);
+            if (x <= hx && x > qx) {
+                qx = x;
+                m = p.x < p.next.x ? p : p.next;
+                if (x === hx) return m; // hole touches outer segment; pick leftmost endpoint
+            }
+        }
+        p = p.next;
+    } while (p !== outerNode);
+
+    if (!m) return null;
+
+    // look for points inside the triangle of hole point, segment intersection and endpoint;
+    // if there are no points found, we have a valid connection;
+    // otherwise choose the point of the minimum angle with the ray as connection point
+
+    const stop = m;
+    const mx = m.x;
+    const my = m.y;
+    let tanMin = Infinity;
+
+    p = m;
+
+    do {
+        if (hx >= p.x && p.x >= mx && hx !== p.x &&
+                pointInTriangle(hy < my ? hx : qx, hy, mx, my, hy < my ? qx : hx, hy, p.x, p.y)) {
+
+            const tan = Math.abs(hy - p.y) / (hx - p.x); // tangential
+
+            if (locallyInside(p, hole) &&
+                (tan < tanMin || (tan === tanMin && (p.x > m.x || (p.x === m.x && sectorContainsSector(m, p)))))) {
+                m = p;
+                tanMin = tan;
+            }
+        }
+
+        p = p.next;
+    } while (p !== stop);
+
+    return m;
+}
+
+// whether sector in vertex m contains sector in vertex p in the same coordinates
+function sectorContainsSector(m, p) {
+    return area(m.prev, m, p.prev) < 0 && area(p.next, m, m.next) < 0;
+}
+
+// interlink polygon nodes in z-order
+function indexCurve(start, minX, minY, invSize) {
+    let p = start;
+    do {
+        if (p.z === 0) p.z = zOrder(p.x, p.y, minX, minY, invSize);
+        p.prevZ = p.prev;
+        p.nextZ = p.next;
+        p = p.next;
+    } while (p !== start);
+
+    p.prevZ.nextZ = null;
+    p.prevZ = null;
+
+    sortLinked(p);
+}
+
+// Simon Tatham's linked list merge sort algorithm
+// http://www.chiark.greenend.org.uk/~sgtatham/algorithms/listsort.html
+function sortLinked(list) {
+    let numMerges;
+    let inSize = 1;
+
+    do {
+        let p = list;
+        let e;
+        list = null;
+        let tail = null;
+        numMerges = 0;
+
+        while (p) {
+            numMerges++;
+            let q = p;
+            let pSize = 0;
+            for (let i = 0; i < inSize; i++) {
+                pSize++;
+                q = q.nextZ;
+                if (!q) break;
+            }
+            let qSize = inSize;
+
+            while (pSize > 0 || (qSize > 0 && q)) {
+
+                if (pSize !== 0 && (qSize === 0 || !q || p.z <= q.z)) {
+                    e = p;
+                    p = p.nextZ;
+                    pSize--;
+                } else {
+                    e = q;
+                    q = q.nextZ;
+                    qSize--;
+                }
+
+                if (tail) tail.nextZ = e;
+                else list = e;
+
+                e.prevZ = tail;
+                tail = e;
+            }
+
+            p = q;
+        }
+
+        tail.nextZ = null;
+        inSize *= 2;
+
+    } while (numMerges > 1);
+
+    return list;
+}
+
+// z-order of a point given coords and inverse of the longer side of data bbox
+function zOrder(x, y, minX, minY, invSize) {
+    // coords are transformed into non-negative 15-bit integer range
+    x = (x - minX) * invSize | 0;
+    y = (y - minY) * invSize | 0;
+
+    x = (x | (x << 8)) & 0x00FF00FF;
+    x = (x | (x << 4)) & 0x0F0F0F0F;
+    x = (x | (x << 2)) & 0x33333333;
+    x = (x | (x << 1)) & 0x55555555;
+
+    y = (y | (y << 8)) & 0x00FF00FF;
+    y = (y | (y << 4)) & 0x0F0F0F0F;
+    y = (y | (y << 2)) & 0x33333333;
+    y = (y | (y << 1)) & 0x55555555;
+
+    return x | (y << 1);
+}
+
+// find the leftmost node of a polygon ring
+function getLeftmost(start) {
+    let p = start,
+        leftmost = start;
+    do {
+        if (p.x < leftmost.x || (p.x === leftmost.x && p.y < leftmost.y)) leftmost = p;
+        p = p.next;
+    } while (p !== start);
+
+    return leftmost;
+}
+
+// check if a point lies within a convex triangle
+function pointInTriangle(ax, ay, bx, by, cx, cy, px, py) {
+    return (cx - px) * (ay - py) >= (ax - px) * (cy - py) &&
+           (ax - px) * (by - py) >= (bx - px) * (ay - py) &&
+           (bx - px) * (cy - py) >= (cx - px) * (by - py);
+}
+
+// check if a point lies within a convex triangle but false if its equal to the first point of the triangle
+function pointInTriangleExceptFirst(ax, ay, bx, by, cx, cy, px, py) {
+    return !(ax === px && ay === py) && pointInTriangle(ax, ay, bx, by, cx, cy, px, py);
+}
+
+// check if a diagonal between two polygon nodes is valid (lies in polygon interior)
+function isValidDiagonal(a, b) {
+    return a.next.i !== b.i && a.prev.i !== b.i && !intersectsPolygon(a, b) && // doesn't intersect other edges
+           (locallyInside(a, b) && locallyInside(b, a) && middleInside(a, b) && // locally visible
+            (area(a.prev, a, b.prev) || area(a, b.prev, b)) || // does not create opposite-facing sectors
+            equals(a, b) && area(a.prev, a, a.next) > 0 && area(b.prev, b, b.next) > 0); // special zero-length case
+}
+
+// signed area of a triangle
+function area(p, q, r) {
+    return (q.y - p.y) * (r.x - q.x) - (q.x - p.x) * (r.y - q.y);
+}
+
+// check if two points are equal
+function equals(p1, p2) {
+    return p1.x === p2.x && p1.y === p2.y;
+}
+
+// check if two segments intersect
+function intersects(p1, q1, p2, q2) {
+    const o1 = sign(area(p1, q1, p2));
+    const o2 = sign(area(p1, q1, q2));
+    const o3 = sign(area(p2, q2, p1));
+    const o4 = sign(area(p2, q2, q1));
+
+    if (o1 !== o2 && o3 !== o4) return true; // general case
+
+    if (o1 === 0 && onSegment(p1, p2, q1)) return true; // p1, q1 and p2 are collinear and p2 lies on p1q1
+    if (o2 === 0 && onSegment(p1, q2, q1)) return true; // p1, q1 and q2 are collinear and q2 lies on p1q1
+    if (o3 === 0 && onSegment(p2, p1, q2)) return true; // p2, q2 and p1 are collinear and p1 lies on p2q2
+    if (o4 === 0 && onSegment(p2, q1, q2)) return true; // p2, q2 and q1 are collinear and q1 lies on p2q2
+
+    return false;
+}
+
+// for collinear points p, q, r, check if point q lies on segment pr
+function onSegment(p, q, r) {
+    return q.x <= Math.max(p.x, r.x) && q.x >= Math.min(p.x, r.x) && q.y <= Math.max(p.y, r.y) && q.y >= Math.min(p.y, r.y);
+}
+
+function sign(num) {
+    return num > 0 ? 1 : num < 0 ? -1 : 0;
+}
+
+// check if a polygon diagonal intersects any polygon segments
+function intersectsPolygon(a, b) {
+    let p = a;
+    do {
+        if (p.i !== a.i && p.next.i !== a.i && p.i !== b.i && p.next.i !== b.i &&
+                intersects(p, p.next, a, b)) return true;
+        p = p.next;
+    } while (p !== a);
+
+    return false;
+}
+
+// check if a polygon diagonal is locally inside the polygon
+function locallyInside(a, b) {
+    return area(a.prev, a, a.next) < 0 ?
+        area(a, b, a.next) >= 0 && area(a, a.prev, b) >= 0 :
+        area(a, b, a.prev) < 0 || area(a, a.next, b) < 0;
+}
+
+// check if the middle point of a polygon diagonal is inside the polygon
+function middleInside(a, b) {
+    let p = a;
+    let inside = false;
+    const px = (a.x + b.x) / 2;
+    const py = (a.y + b.y) / 2;
+    do {
+        if (((p.y > py) !== (p.next.y > py)) && p.next.y !== p.y &&
+                (px < (p.next.x - p.x) * (py - p.y) / (p.next.y - p.y) + p.x))
+            inside = !inside;
+        p = p.next;
+    } while (p !== a);
+
+    return inside;
+}
+
+// link two polygon vertices with a bridge; if the vertices belong to the same ring, it splits polygon into two;
+// if one belongs to the outer ring and another to a hole, it merges it into a single ring
+function splitPolygon(a, b) {
+    const a2 = createNode(a.i, a.x, a.y),
+        b2 = createNode(b.i, b.x, b.y),
+        an = a.next,
+        bp = b.prev;
+
+    a.next = b;
+    b.prev = a;
+
+    a2.next = an;
+    an.prev = a2;
+
+    b2.next = a2;
+    a2.prev = b2;
+
+    bp.next = b2;
+    b2.prev = bp;
+
+    return b2;
+}
+
+// create a node and optionally link it with previous one (in a circular doubly linked list)
+function insertNode(i, x, y, last) {
+    const p = createNode(i, x, y);
+
+    if (!last) {
+        p.prev = p;
+        p.next = p;
+
+    } else {
+        p.next = last.next;
+        p.prev = last;
+        last.next.prev = p;
+        last.next = p;
+    }
+    return p;
+}
+
+function removeNode(p) {
+    p.next.prev = p.prev;
+    p.prev.next = p.next;
+
+    if (p.prevZ) p.prevZ.nextZ = p.nextZ;
+    if (p.nextZ) p.nextZ.prevZ = p.prevZ;
+}
+
+function createNode(i, x, y) {
+    return {
+        i, // vertex index in coordinates array
+        x, y, // vertex coordinates
+        prev: null, // previous and next vertex nodes in a polygon ring
+        next: null,
+        z: 0, // z-order curve value
+        prevZ: null, // previous and next nodes in z-order
+        nextZ: null,
+        steiner: false // indicates whether this is a steiner point
+    };
+}
+
+// return a percentage difference between the polygon area and its triangulation area;
+// used to verify correctness of triangulation
+function deviation(data, holeIndices, dim, triangles) {
+    const hasHoles = holeIndices && holeIndices.length;
+    const outerLen = hasHoles ? holeIndices[0] * dim : data.length;
+
+    let polygonArea = Math.abs(signedArea(data, 0, outerLen, dim));
+    if (hasHoles) {
+        for (let i = 0, len = holeIndices.length; i < len; i++) {
+            const start = holeIndices[i] * dim;
+            const end = i < len - 1 ? holeIndices[i + 1] * dim : data.length;
+            polygonArea -= Math.abs(signedArea(data, start, end, dim));
+        }
+    }
+
+    let trianglesArea = 0;
+    for (let i = 0; i < triangles.length; i += 3) {
+        const a = triangles[i] * dim;
+        const b = triangles[i + 1] * dim;
+        const c = triangles[i + 2] * dim;
+        trianglesArea += Math.abs(
+            (data[a] - data[c]) * (data[b + 1] - data[a + 1]) -
+            (data[a] - data[b]) * (data[c + 1] - data[a + 1]));
+    }
+
+    return polygonArea === 0 && trianglesArea === 0 ? 0 :
+        Math.abs((trianglesArea - polygonArea) / polygonArea);
+}
+
+function signedArea(data, start, end, dim) {
+    let sum = 0;
+    for (let i = start, j = end - dim; i < end; i += dim) {
+        sum += (data[j] - data[i]) * (data[i + 1] + data[j + 1]);
+        j = i;
+    }
+    return sum;
+}
+
+// turn a polygon in a multi-dimensional array form (e.g. as in GeoJSON) into a form Earcut accepts
+function flatten(data) {
+    const vertices = [];
+    const holes = [];
+    const dimensions = data[0][0].length;
+    let holeIndex = 0;
+    let prevLen = 0;
+
+    for (const ring of data) {
+        for (const p of ring) {
+            for (let d = 0; d < dimensions; d++) vertices.push(p[d]);
+        }
+        if (prevLen) {
+            holeIndex += prevLen;
+            holes.push(holeIndex);
+        }
+        prevLen = ring.length;
+    }
+    return {vertices, holes, dimensions};
+}
+
+// The shader is fixed. Model output supplies numbers and colors, never GLSL.
+const sceneVertex = `#version 300 es
+precision highp float;
+layout(location=0) in vec3 vertex;
+layout(location=1) in vec3 normal;
+layout(location=2) in vec3 base;
+layout(location=3) in vec3 accent;
+layout(location=4) in vec4 pattern;
+layout(location=5) in vec4 surface;
+layout(location=6) in float selected;
+layout(location=7) in float partSlot;
+layout(std140) uniform PartTransforms { vec4 poses[512]; };
+uniform vec3 center;
+flat out vec2 turn;
+uniform bool shadowPass;
+uniform vec4 camera,screen;
+uniform vec2 depth;
+out vec3 P,N,A,B;
+out vec4 pat,shade;
+out vec2 uv;
+out float chosen;
+void main(){
+ int iPart=2*int(partSlot);
+ vec4 origin=poses[iPart],current=poses[iPart+1];
+ vec3 pivot=origin.xyz,shift=current.xyz;
+ turn=vec2(origin.w,current.w);
+ if(all(equal(turn,vec2(0.)))){gl_Position=vec4(2.,2.,2.,1.);return;}
+ mat2 rot=mat2(turn.x,turn.y,-turn.y,turn.x);
+ vec3 world=vertex-pivot;
+ world.xz=rot*world.xz;world+=shift;
+ if(shadowPass){world.xz+=vec2(.52,-.37)*world.y;world.y=0.;}
+ vec3 v=world-center;v.y*=depth.x;
+ float side=dot(v.xz,vec2(camera.x,-camera.y));
+ float farZ=dot(v.xz,camera.yx);
+ gl_Position=vec4(screen.xy+vec2(side,v.y*camera.z-farZ*camera.w)*screen.zw,-(farZ*camera.z+v.y*camera.w)/depth.y,1.);
+ P=vertex;N=normal;N.xz=rot*N.xz;A=base;B=accent;pat=pattern;shade=surface;chosen=selected;
+ int i=gl_VertexID%4;uv=vec2(i==1||i==2?1.:0.,i>=2?1.:0.);
+}`;
+const sceneFragment = `#version 300 es
+precision highp float;
+in vec3 P,N,A,B;
+in vec4 pat,shade;
+in vec2 uv;
+in float chosen;
+uniform vec4 camera;
+uniform bool wire,lattice,shadowPass;
+flat in vec2 turn;
+out vec4 outputColor;
+float hash(vec3 p){p=fract(p*.1031);p+=dot(p,p.yzx+33.33);return fract((p.x+p.y)*p.z);}
+float noise3(vec3 p){
+ vec3 q=floor(p),u=fract(p);u=u*u*(3.-2.*u);
+ vec3 x=vec3(1,0,0),y=x.zxy,z=x.yzx;
+ return mix(mix(mix(hash(q),hash(q+x),u.x),mix(hash(q+y),hash(q+y+x),u.x),u.y),mix(mix(hash(q+z),hash(q+z+x),u.x),mix(hash(q+y+z),hash(q+y+z+x),u.x),u.y),u.z);
+}
+void main(){
+ if(shadowPass){outputColor=vec4(.025,.056,.083,.48);return;}
+ vec3 p=P*pat.y+mod(pat.w,997.)*vec3(.53,1.93,.71);
+ float n=noise3(p*2.)*.67+noise3(p*5.)*.24+noise3(p*12.)*.09;
+ float grain=hash(floor(p*15.));
+ int kind=int(pat.x+.5);float t=0.;
+ if(kind==1)t=smoothstep(.23,.77,n*.83+grain*.17);
+ if(kind==2)t=pow(.5+.5*sin(27.*length(p.yz+4.)+7.*n),3.);
+ if(kind==3)t=pow(.5+.5*cos(6.*p.x+2.*p.y+3.*p.z+11.*n),4.);
+ if(kind==4)t=pow(1.-abs(sin(7.*n+p.z*2.+p.x)),5.)+.22*n;
+ if(kind==5)t=.24*hash(floor(p*vec3(3.,160.,125.)))+.21*n;
+ if(kind==6)t=pow(.5+.5*sin(16.*p.z+8.*n+sin(p.x*4.)),6.);
+ if(kind==7)t=.28*grain+.23*n;
+ if(kind==8)t=.5*step(.86,fract(p.x*2.))+.24*n;
+ vec3 color=mix(A,B,clamp(t*pat.z,0.,1.));
+ if(kind==9&&abs(N.y)<.5){vec2 q=abs(uv-.5);if(q.x<.39&&q.y<.235)color=q.x>.33||q.y>.18||min(q.x,q.y)<.033?A*.48:vec3(1.,.85,.53);}
+ float relief=(kind==0?0.:shade.w)*(n+t*.2);
+ mat2 rot=mat2(turn.x,turn.y,-turn.y,turn.x);
+ vec3 dx=dFdx(P),dy=dFdy(P);
+ dx.xz=rot*dx.xz;dy.xz=rot*dy.xz;
+ vec3 normal=normalize(N-normalize(dx)*clamp(dFdx(relief)/max(length(dx),.001),-.7,.7)-normalize(dy)*clamp(dFdy(relief)/max(length(dy),.001),-.7,.7));
+ vec3 viewDir=vec3(camera.y*camera.z,camera.w,camera.x*camera.z);
+ vec3 light=normalize(vec3(-.52,1.,.37));
+ float shine=pow(max(0.,dot(normal,normalize(light+viewDir))),mix(144.,4.,shade.x));
+ float rim=pow(1.-clamp(dot(normal,viewDir),0.,1.),3.);
+ float diffuse=.67+.42*max(dot(normal,light),0.)+.07*normal.y;
+ color=color*(diffuse+shade.z)+mix(vec3(1.),A,shade.y)*(shine*(1.-shade.x)*(.24+.78*shade.y)+rim*.24*shade.y);
+ vec2 edge=min(uv,1.-uv)/max(fwidth(uv),vec2(.00001));float dist=min(edge.x,edge.y);
+ if(lattice&&N.y>.5){
+  float seam=1.-smoothstep(.0,1.1,dist);
+  color*=1.-seam*.44;
+  color+=vec3(.085)*smoothstep(.6,1.3,dist)*(1.-smoothstep(1.4,2.6,dist));
+ }
+ if(wire)color=mix(color,vec3(.63,.8,.94),1.-smoothstep(.2,1.15,dist));
+ if(chosen>.5)color=mix(color,vec3(.51,1.,.80),.08+.8*(1.-smoothstep(.4,1.6,dist)));
+ outputColor=vec4(color,1.);
+}`;
+const gridVertex = `#version 300 es
+out vec2 pos;
+void main(){pos=vec2(gl_VertexID==1?3.:-1.,gl_VertexID==2?3.:-1.);gl_Position=vec4(pos,0.,1.);}`;
+const gridFragment = `#version 300 es
+precision highp float;
+in vec2 pos;
+uniform vec4 camera,screen;
+uniform vec3 center;
+uniform float stepSize;
+out vec4 outputColor;
+void main(){
+ vec3 color=mix(vec3(.256,.316,.382),vec3(.118,.151,.197),smoothstep(0.,1.6,length(pos)));
+ if(stepSize>0.){
+ vec2 v=(pos-screen.xy)/screen.zw;
+ float d=(-v.y-center.y*camera.z)/camera.w;
+ vec2 p=(center.xz+vec2(v.x*camera.x+d*camera.y,-v.x*camera.y+d*camera.x))/stepSize;
+ vec2 w=max(fwidth(p),vec2(.0001));vec2 edge=abs(fract(p+.5)-.5)/w;
+ color+=vec3(.06,.08,.10)*(1.-smoothstep(.0,.87,min(edge.x,edge.y)));
+ color+=vec3(.11,.0,.0)*(1.-smoothstep(.0,1.,abs(p.y)/w.y));color.b+=.12*(1.-smoothstep(.0,1.,abs(p.x)/w.x));}
+ outputColor=vec4(color,1.);
+}`;
+function linkProgram(gl, vs, fs) {
+  const program = gl.createProgram();
+  for (const [type, src] of [
+    [gl.VERTEX_SHADER, vs],
+    [gl.FRAGMENT_SHADER, fs],
+  ]) {
+    const shader = gl.createShader(type);
+    gl.shaderSource(shader, src);
+    gl.compileShader(shader);
+    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS))
+      throw Error(gl.getShaderInfoLog(shader));
+    gl.attachShader(program, shader);
+    gl.deleteShader(shader);
+  }
+  gl.linkProgram(program);
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS))
+    throw Error(gl.getProgramInfoLog(program));
+  return program;
+}
+function hardwareContext(canvas) {
+  const gl = canvas.getContext("webgl2", {
+    alpha: false,
+    depth: true,
+    antialias: true,
+    failIfMajorPerformanceCaveat: true,
+    powerPreference: "high-performance",
+  });
+  const info = gl?.getExtension("WEBGL_debug_renderer_info"),
+    name = info && gl.getParameter(info.UNMASKED_RENDERER_WEBGL);
+  if (
+    !name ||
+    /swiftshader|llvmpipe|softpipe|software|basic render|\bwarp\b|lavapipe|swrast|mesa offscreen/i.test(
+      name,
+    )
+  )
+    throw Error(
+      "需要可识别的 WebGL 2 硬件显卡。请启用浏览器硬件加速，使用支持的驱动后重新打开。",
+    );
+  canvas.dataset.gpu = name;
+  return gl;
+}
+
+
+
+const starter = {
+  version: 1,
+  shape: "rect",
+  w: 90,
+  h: 56,
+  r: 6,
+  t: 6,
+  pattern: true,
+  inset: 9,
+  d: 5,
+  holes: [{ x: 0, y: 0, d: 24 }],
+};
+// Store profiles in local coordinates; dimensions scale the bounding box.
+function profile(m) {
+  let pts = m.profile;
+  if (m.shape === "sink") {
+    const { fins: n, base, fin, w, h } = m;
+    if (
+      !Number.isInteger(n) ||
+      n < 2 ||
+      n > 64 ||
+      ![base, fin].every(Number.isFinite) ||
+      base <= 0 ||
+      base >= h ||
+      fin <= 0 ||
+      fin * n >= w
+    )
+      throw Error("鳍片需 2–64 片，底板低于总高，片间必须留空");
+    pts = [
+      [0, 0],
+      [w, 0],
+    ];
+    for (let i = n - 1; i >= 0; i--) {
+      const x = (i * (w - fin)) / (n - 1);
+      if (i < n - 1) pts.push([x + fin, base]);
+      pts.push([x + fin, h], [x, h]);
+      if (i) pts.push([x, base]);
+    }
+  }
+  if (
+    !Array.isArray(pts) ||
+    pts.length < 3 ||
+    pts.length > 256 ||
+    !pts.every(
+      (p) => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite),
+    )
+  )
+    throw Error("轮廓需要 3–256 个点");
+  const axes = [0, 1].map((i) => {
+    const vals = pts.map((p) => p[i]),
+      lo = Math.min(...vals),
+      span = Math.max(...vals) - lo;
+    if (!(span > 0 && Number.isFinite(span))) throw Error("轮廓不能是一条线");
+    return (x) => Math.fround(((x - lo) / span - 0.5) * (i ? m.h : m.w));
+  });
+  pts = pts.map(([x, y]) => [axes[0](x), axes[1](y)]);
+  const cross = ([x, y], [u, v], [a, b]) =>
+      (u - x) * (b - y) - (v - y) * (a - x),
+    n = pts.length;
+  let area = 0;
+  for (let i = 0; i < n; i++) {
+    const a = pts[i],
+      b = pts[(i + 1) % n];
+    area += cross([0, 0], a, b);
+    if (Math.abs(cross(a, b, pts[(i + 2) % n])) < 1e-7)
+      throw Error("请去掉重复或连续共线的点");
+    for (let j = i + 2; j < n; j++) {
+      if (!i && j === n - 1) continue;
+      const c = pts[j],
+        d = pts[(j + 1) % n];
+      if (
+        [0, 1].some(
+          (k) =>
+            Math.max(a[k], b[k]) < Math.min(c[k], d[k]) ||
+            Math.max(c[k], d[k]) < Math.min(a[k], b[k]),
+        )
+      )
+        continue;
+      if (
+        cross(a, b, c) * cross(a, b, d) <= 0 &&
+        cross(c, d, a) * cross(c, d, b) <= 0
+      )
+        throw Error("轮廓不能自交或自接触");
+    }
+  }
+  return area < 0 ? pts.reverse() : pts;
+}
+function clearance(poly, x, y) {
+  let inside = false,
+    min = Infinity;
+  poly.forEach(([u, v], i) => {
+    const [a, b] = poly[(i + 1) % poly.length],
+      dx = a - u,
+      dy = b - v,
+      k = Math.max(
+        0,
+        Math.min(1, ((x - u) * dx + (y - v) * dy) / (dx * dx + dy * dy)),
+      );
+    min = Math.min(min, Math.hypot(x - u - k * dx, y - v - k * dy));
+    if (v > y !== b > y && x < u + (dx * (y - v)) / dy) inside = !inside;
+  });
+  return inside ? min : -min;
+}
+function disjoint(a,b){
+ const side=([x,y],[u,v],[p,q])=>(u-x)*(q-y)-(v-y)*(p-x);
+ return !a.some((p,i)=>{const q=a[(i+1)%a.length];return b.some((r,j)=>{const s=b[(j+1)%b.length];return [0,1].every(k=>Math.max(p[k],q[k])>=Math.min(r[k],s[k])&&Math.max(r[k],s[k])>=Math.min(p[k],q[k]))&&side(p,q,r)*side(p,q,s)<=0&&side(r,s,p)*side(r,s,q)<=0})});
+}
+function build(m) {
+  function check(ok, msg = "参数格式错误") {
+    if (!ok) throw Error(msg);
+  }
+  const { w, h, r, t, shape, holes, pattern, inset, d } = m,
+    round = shape === "disk";
+  check(
+    m.version === 1 &&
+      ["rect", "disk", "poly", "sink"].includes(shape) &&
+      Array.isArray(holes) &&
+      holes.length <= 64 &&
+      typeof pattern === "boolean",
+  );
+  check(
+    [w, h, r, t, inset, d].every(Number.isFinite) &&
+      w >= 1 &&
+      h >= 1 &&
+      w <= 2000 &&
+      h <= 2000 &&
+      t >= 0.1 &&
+      t <= 2000 &&
+      r >= 0 &&
+      r <= Math.min(w, h) / 2 &&
+      (!round || h === w),
+    "检查尺寸：边长 1–2000，厚度至少 0.1，圆角不能超过短边一半",
+  );
+  const cuts = holes.slice(),
+    a = w / 2,
+    b = h / 2,
+    R = round ? a : r;
+  if (pattern) {
+    check(
+      shape === "rect" && inset > 0 && inset < Math.min(a, b),
+      "四孔边距过大或轮廓不适用",
+    );
+    for (const i of [-1, 1])
+      for (const j of [-1, 1])
+        cuts.push({ x: i * (a - inset), y: j * (b - inset), d });
+  }
+  const rings = [],
+    points = [],
+    starts = [];
+  function ring(x, y, A, B, radius) {
+    const pts = [];
+    let n = radius ? Math.max(12, Math.ceil(Math.sqrt(radius) * 6)) : 0;
+    for (let i = 0; i < 4; i++)
+      for (let j = 0; j <= n; j++) {
+        let u = ((i + j / (n || 1)) * Math.PI) / 2;
+        let p = [
+          x +
+            ([0, 3].includes(i) ? 1 : -1) * (A - radius) +
+            radius * Math.cos(u),
+          y + (i < 2 ? 1 : -1) * (B - radius) + radius * Math.sin(u),
+        ].map((v) => Math.fround(+v.toFixed(7)));
+        if (
+          !pts.length ||
+          [pts[0], pts.at(-1)].every(
+            (q) => Math.hypot(q[0] - p[0], q[1] - p[1]) > 1e-5,
+          )
+        )
+          pts.push(p);
+      }
+    if (rings.length) starts.push(points.length);
+    rings.push(pts);
+    points.push(...pts);
+  }
+  const scale = m.topScale === undefined ? 1 : m.topScale;
+  check(
+    Number.isFinite(scale) && scale >= 0.05 && scale <= 1,
+    "顶面比例范围 0.05–1",
+  );
+  check(
+    scale === 1 || !cuts.length,
+    "收缩拉伸暂不支持通孔，请将顶面比例设为 1",
+  );
+  if (["poly", "sink"].includes(shape)) {
+    rings.push(profile(m));
+    points.push(...rings[0]);
+  } else ring(0, 0, a, b, R);
+  const openings=m.openings??[];
+  check(Array.isArray(openings)&&openings.length<=16,'最多 16 个多边形开口');
+  for(const raw of openings){
+    check(Array.isArray(raw)&&raw.length>=3&&raw.length<=256&&raw.every(p=>Array.isArray(p)&&p.length===2&&p.every(Number.isFinite)),'无效的开口轮廓');
+    const bounds=[0,1].map(i=>[Math.min(...raw.map(p=>p[i])),Math.max(...raw.map(p=>p[i]))]);
+    const loop=profile({shape:'poly',profile:raw,w:bounds[0][1]-bounds[0][0],h:bounds[1][1]-bounds[1][0]}).map(p=>p.map((x,i)=>Math.fround(x+(bounds[i][0]+bounds[i][1])/2)));
+    check(loop.every(p=>clearance(rings[0],...p)>.03)&&disjoint(rings[0],loop),'开口必须完全位于外轮廓内');
+    check(rings.slice(1).every(q=>disjoint(q,loop)&&clearance(q,...loop[0])<0&&clearance(loop,...q[0])<0),'开口不得重叠或嵌套');
+    starts.push(points.length);rings.push(loop);points.push(...loop);
+  }
+  check(scale===1||!openings.length,'带开口的实体仅支持直拉伸');
+  cuts.forEach(({ x, y, d }, i) => {
+    check([x, y, d].every(Number.isFinite) && d >= 0.1, "孔径至少 0.1 mm");
+    check(clearance(rings[0], x, y) > d / 2 + 0.03, "孔超出轮廓或太靠近边缘");
+    check(rings.slice(1,1+openings.length).every(q=>clearance(q,x,y)<-d/2-.03),'通孔与多边形开口重叠');
+    for (const q of cuts.slice(0, i))
+      check(
+        Math.hypot(x - q.x, y - q.y) > (q.d + d) / 2 + 0.03,
+        "孔重叠或相切",
+      );
+    ring(x, y, d / 2, d / 2, d / 2);
+  });
+  const ids = earcut(points.flat(), starts),
+    N = points.length,
+    faces = [],
+    edges = new Map(),
+    verts = [
+      ...points.map((p) => [...p, 0]),
+      ...points.map((p) => [
+        ...p.map((x) => Math.fround(x * scale)),
+        Math.fround(t),
+      ]),
+    ];
+  let volume = 0,
+    surface = 0;
+  function face(i, j, k) {
+    for (const [u, v] of [
+      [i, j],
+      [j, k],
+      [k, i],
+    ]) {
+      check(!edges.has(u + "," + v), "曲面重复");
+      edges.set(u + "," + v, true);
+    }
+    const p = verts[i],
+      q = verts[j],
+      s = verts[k],
+      [x, y, z] = q.map((v, l) => v - p[l]),
+      [X, Y, Z] = s.map((v, l) => v - p[l]),
+      normal = [y * Z - z * Y, z * X - x * Z, x * Y - y * X],
+      len = Math.hypot(...normal);
+    check(len > 0, "曲面退化，请调整尺寸");
+    faces.push([...normal.map((v) => v / len), ...p, ...q, ...s]);
+    surface += len / 2;
+    volume += (normal[0] * p[0] + normal[1] * p[1] + normal[2] * p[2]) / 6;
+  }
+  for (let i = 0; i < ids.length; i += 3) {
+    let [u, v, w] = ids.slice(i, i + 3);
+    face(u + N, v + N, w + N);
+    face(w, v, u);
+  }
+  let base = 0;
+  for (const [idx, pts] of rings.entries()) {
+    for (let i = 0; i < pts.length; i++) {
+      let u = base + i,
+        v = base + ((i + 1) % pts.length);
+      if (idx) [u, v] = [v, u];
+      face(u, v, v + N);
+      face(u, v + N, u + N);
+    }
+    base += pts.length;
+  }
+  for (const key of edges.keys())
+    check(
+      edges.has(key.split(",").reverse().join(",")),
+      "网格未闭合，请微调孔位",
+    );
+  check(volume > 0, "实体体积无效");
+  return { faces, rings, cuts, volume, surface };
+}
+function stl({ faces }) {
+  const buffer = new ArrayBuffer(84 + 50 * faces.length),
+    v = new DataView(buffer);
+  v.setUint32(80, faces.length, true);
+  faces.forEach((f, i) =>
+    f.forEach((x, j) => v.setFloat32(84 + i * 50 + j * 4, x, true)),
+  );
+  return buffer;
+}
+
+
+function measure(mesh){
+ const lo=[Infinity,Infinity,Infinity],hi=lo.map(x=>-x),sum=[0,0,0];let volume=0;
+ for(const f of mesh.faces){const [x,y,z,u,v,w,a,b,c]=f.slice(3),dv=(x*(v*c-w*b)+y*(w*a-u*c)+z*(u*b-v*a))/6;
+ volume+=dv;for(let i=0;i<3;i++){const p=f[i+3],q=f[i+6],r=f[i+9];lo[i]=Math.min(lo[i],p,q,r);hi[i]=Math.max(hi[i],p,q,r);sum[i]+=dv*(p+q+r)/4}}
+ return {lo,hi,center:sum.map(v=>v/volume)}
+}
+function evaluate(doc,previous=[]){
+ if(doc?.version===1)doc={version:2,parts:[doc],active:0};
+ if(doc?.version!==2||!Array.isArray(doc.parts)||doc.parts.length>64||!Number.isInteger(doc.active)||doc.active<0||doc.active>=Math.max(1,doc.parts.length))throw Error('工程版本或实体索引无效');
+ const parts=[],meshes=[];let total=0;
+ for(const raw of doc.parts){const p={density:2.7,dx:0,dy:0,dz:0,...raw};
+ if(![p.dx,p.dy,p.dz,p.density].every(x=>Number.isFinite(x)&&Math.abs(x)<=1e5)||p.density<=0||!Array.isArray(p.holes)||p.holes.length>64||p.holes.some(h=>![h.x,h.y,h.d].every(Number.isFinite)||h.d<.1))throw Error('实体位置、密度或孔参数无效');
+ const {density,dx,dy,dz,...geometry}=p;geometry.holes=p.holes.filter(h=>!h.off);geometry.pattern=p.pattern&&!p.patternOff;
+ const signature=JSON.stringify(geometry);let mesh=previous.find(x=>x.signature===signature);
+ if(!mesh){mesh=build(geometry);Object.assign(mesh,measure(mesh),{signature})}
+ total+=mesh.faces.length;if(total>300000)throw Error('工程超过 30 万三角面');parts.push(p);meshes.push(mesh)}
+ return {doc:{version:2,parts,active:doc.active},meshes}
+}
+function sceneGeometry(doc,meshes){const faces=[],lo=[Infinity,Infinity,Infinity],hi=lo.map(x=>-x),ranges=[];
+ for(const [i,p] of doc.parts.entries()){const offset=[p.dx,p.dy,p.dz],mesh=meshes[i];ranges.push([faces.length*3,mesh.faces.length*3]);for(let j=0;j<3;j++){lo[j]=Math.min(lo[j],mesh.lo[j]+offset[j]);hi[j]=Math.max(hi[j],mesh.hi[j]+offset[j])}
+ for(const f of mesh.faces)faces.push(f.map((x,j)=>j<3?x:x+offset[j%3]))}
+ return {faces,ranges,center:lo.map((x,i)=>(x+hi[i])/2),size:Math.hypot(...lo.map((x,i)=>hi[i]-x))}}
+function arcPoints(a,b,bulge){if(!bulge)return [a];const [x,y]=a,dx=b[0]-x,dy=b[1]-y,k=(1-bulge**2)/(4*bulge),cx=x+dx/2-dy*k,cy=y+dy/2+dx*k,angle=4*Math.atan(bulge),n=Math.ceil(Math.abs(angle)*18);return Array.from({length:n},(_,i)=>{const t=i*angle/n,c=Math.cos(t),s=Math.sin(t);return [cx+(x-cx)*c-(y-cy)*s,cy+(y-cy)*c+(x-cx)*s]})}
+
+
+
+
+const $ = (id) => document.getElementById(id),
+  canvas = document.querySelector("canvas"),
+  svg = document.querySelector("#stage > svg"),
+  axes = $("axes"),
+  stage = $("stage");
+let g;
+try {
+  g = hardwareContext(canvas);
+} catch (e) {
+  $("msg").textContent = e.message;
+  throw e;
+}
+const prog = linkProgram(
+  g,
+  `#version 300 es
+layout(location=0) in vec3 p;layout(location=1) in vec3 n;uniform mat3 rot;uniform vec2 scale;uniform float depth;uniform vec2 pan;out vec3 normal;
+void main(){vec3 q=rot*p;gl_Position=vec4(q.xy*scale+pan,-q.z/depth,1.);normal=rot*n;}`,
+  `#version 300 es
+precision highp float;uniform float selected;in vec3 normal;out vec4 color;
+void main(){vec3 n=normalize(normal),l=normalize(vec3(-.4,.65,.65));float k=.47+.53*max(0.,dot(n,l));color=vec4(mix(vec3(.63,.68,.74),vec3(.31,.62,.84),selected)*k+.13*pow(max(0.,dot(n,normalize(l+vec3(0,0,1)))),18.),1);}`,
+);
+g.useProgram(prog);
+g.enable(g.DEPTH_TEST);
+g.bindBuffer(g.ARRAY_BUFFER, g.createBuffer());
+for (let i = 0; i < 2; i++) {
+  g.enableVertexAttribArray(i);
+  g.vertexAttribPointer(i, 3, g.FLOAT, false, 24, i * 12);
+}
+let draft=[],doc={version:2,parts:[],active:0},meshes=[],scene,pan=[0,0],vertex=0,drag=null;
+let m = starter,
+  solid,
+  sel = "base",
+  mode = "3d",
+  past = [],
+  future = [],
+  yaw = -0.53,
+  pitch = 0.73,
+  zoom = 1,
+  start,
+  ratio,
+  diam = 5;
+function drawAxes(flat) {
+  const c = Math.cos(yaw), s = Math.sin(yaw), a = Math.sin(pitch), b = Math.cos(pitch);
+  const directions = flat ? [[1,0,0],[0,1,0],[0,0,1]] : [[c,s*a,-s*b],[-s,c*a,-c*b],[0,b,a]];
+  axes.innerHTML = directions.map(([x,y,z],i)=>({x,y,z,i})).sort((p,q)=>p.z-q.z).map(({x,y,i})=>{
+    const color=['#c33d42','#167a47','#205ec2'][i], label='XYZ'[i];
+    if(Math.hypot(x,y)<.01)return `<circle cx="50" cy="48" r="5" fill="white" stroke="${color}" stroke-width="2"/><text x="58" y="60" fill="${color}">${label}</text>`;
+    return `<line x1="50" y1="48" x2="${50+29*x}" y2="${48-29*y}" stroke="${color}" stroke-width="2.5"/><circle cx="${50+29*x}" cy="${48-29*y}" r="3" fill="${color}"/><text x="${50+40*x}" y="${48-39*y}" fill="${color}">${label}</text>`;
+  }).join('');
+}
+function draw() {
+  let W = stage.clientWidth,
+    H = stage.clientHeight;
+  if (!W || !H) return;
+  let flat = mode !== "3d";
+  drawAxes(flat);
+  svg.toggleAttribute("hidden", !flat);
+  canvas.hidden = flat;
+  if (flat) {
+    ratio = Math.min((W - 115) / (m?.w || 120), (H - 175) / (m?.h || 80));
+    svg.setAttribute("viewBox", `${-W / 2} ${-H / 2} ${W} ${H}`);
+    let x = (m?.w * ratio) / 2,
+      y = (m?.h * ratio) / 2;
+    svg.innerHTML =
+      `<path stroke="#91a9bb" stroke-dasharray="6 5" d="M${-W / 2} 0H${W / 2}M0 ${-H / 2}V${H / 2}"/>` +
+      (m
+        ? `<path fill="#9cd2ff99" stroke="#1264ba" stroke-width="2" fill-rule="evenodd" d="${solid.rings.map((r) => "M" + r.map(([u, v]) => `${u * ratio},${-v * ratio}`).join("L") + "Z").join("")}"/><path stroke="#497ba5" fill="none" d="M${-x} ${y + 12}v16m0 -8H${x}m0 -8v16 M${x + 12} ${-y}h16m-8 0V${y}m-8 0h16"/><g text-anchor="middle" fill="#125296"><text y="${y + 39}">${m.w} mm</text><text transform="translate(${x + 38} 0) rotate(-90)">${m.h} mm</text></g>`
+        : "") +
+      '<path id="ghost" stroke="#158271" fill="#13a49722"/>';
+    if(mode==='sketch'&&m?.shape==='poly')svg.insertAdjacentHTML('beforeend',solid.rings[0].map(([x,y],i)=>`<circle data-point="${i}" cx="${x*ratio}" cy="${-y*ratio}" r="${vertex===i?6:4}" fill="${vertex===i?'#ec7216':'#146aca'}"/>`).join(''));
+    return;
+  }
+  canvas.width = W * devicePixelRatio;
+  canvas.height = H * devicePixelRatio;
+  g.viewport(0, 0, canvas.width, canvas.height);
+  g.clearColor(0.921, 0.944, 0.967, 1);
+  g.clear(g.COLOR_BUFFER_BIT | g.DEPTH_BUFFER_BIT);
+  let c = Math.cos(yaw),
+    s = Math.sin(yaw),
+    a = Math.sin(pitch),
+    b = Math.cos(pitch),
+    D = scene.size,
+    k = (1.6 * zoom * Math.min(W, H)) / D,
+    U = (n) => g.getUniformLocation(prog, n);
+  g.uniformMatrix3fv(U("rot"), false, [
+    c,
+    s * a,
+    -s * b,
+    -s,
+    c * a,
+    -c * b,
+    0,
+    b,
+    a,
+  ]);
+  g.uniform2f(U("scale"), k / W, k / H);
+  g.uniform1f(U("depth"), D);
+  g.uniform2f(U('pan'),2*pan[0]/W,-2*pan[1]/H);scene.ranges.forEach(([first,count],i)=>{g.uniform1f(U('selected'),+(i===doc.active));g.drawArrays(g.TRIANGLES,first,count)});
+}
+function rebuild() {
+  if (m) {
+    let data = [];
+    scene=sceneGeometry(doc,meshes);for (let f of scene.faces)
+      for (let i = 3; i < 12; i += 3)
+        data.push(f[i]-scene.center[0], f[i + 1]-scene.center[1], f[i + 2] - scene.center[2], ...f.slice(0, 3));
+    g.bufferData(g.ARRAY_BUFFER, new Float32Array(data), g.STATIC_DRAW);
+  }
+  render();
+}
+function commit(next,key='base',view='3d',record=true){try{const result=evaluate(next,meshes);if(record){past.push(doc);if(past.length>80)past.shift();future=[]}doc=result.doc;meshes=result.meshes;m=doc.parts[doc.active];solid=meshes[doc.active];sel=key;draft=[];mode=m?view:'rect';start=null;drag=null;vertex=Math.min(vertex,Math.max(0,(m?.profile?.length||1)-1));$('msg').textContent='';rebuild();return true}catch(e){$('msg').textContent=e.message;return false}}
+function apply(next,key=sel,v=mode,record=true){if(!next)return commit({version:2,parts:[],active:0},'base','rect',record);let parts=doc.parts.slice();parts[doc.active]=next;return commit({...doc,parts},key,v,record)}
+function addBody(part){const dx=doc.parts.length?Math.max(...doc.parts.map(p=>p.dx+p.w/2))+part.w/2+8:0;return commit({version:2,active:doc.parts.length,parts:[...doc.parts,{...part,dx}]})}
+function change(fn, key, view) {
+  let next = structuredClone(m);
+  fn(next);
+  return apply(next, key, view);
+}
+function render() {
+  draw();
+  $("tree").replaceChildren();
+  $("props").innerHTML = "<h3>属性　/　mm</h3>";
+  const btn = (id, text, fn) => {
+    let b = document.createElement("button");
+    b.textContent = text;
+    b.onclick = fn;
+    $(id).append(b);
+    return b;
+  };
+  function item(k, text) {
+    btn("tree", text, () => {
+      sel = k;
+      render();
+    }).classList.toggle("on", sel === k);
+  }
+  $("undo").disabled = !past.length;
+  $("redo").disabled = !future.length;
+  for (let id of [
+    "save",
+    "exportSTL",
+    "pull",
+    "hole",
+    "sketch",
+    "iso",
+    "front",
+    "topView",
+  ])
+    $(id).disabled = !m;
+  $("array").disabled = m?.shape !== "rect";
+  $("array").classList.toggle("on", !!m?.pattern);
+  $("status").textContent = m ? "●  已重建 · 闭合实体" : "○  空白工程";
+  $("stats").textContent = m
+    ? `${(solid.surface / 100).toFixed(2)} cm² · ${solid.faces.length} 三角面　 ·　 ${(solid.volume / 1000).toFixed(3)} cm³　 ·　 ${solid.cuts.length} 个通孔`
+    : "";
+  $("info").textContent = m ? `${m.w} × ${m.h} × ${m.t} mm` : "XY 平面";
+  $("hint").textContent = {
+    opening:"点击绘制内部开口 · 回车闭合 · Esc 取消",
+    poly: "逐点点击 · 回车或点首点闭合 · 退格撤点 · Esc 取消",
+    rect: "拖出矩形，松开后自动居中",
+    disk: "从圆心向外拖动，松开后自动居中",
+    hole: "点击放置通孔 · 可连续添加 · Esc 退出",
+    sketch: "点选或拖动多边形顶点 · 右侧编辑尺寸",
+    "3d": "拖动旋转 · Shift 拖动平移 · 滚轮缩放　·　双击复位",
+  }[mode];
+  $("opening").disabled=!m;
+  if (!m) {
+    $("props").append("选择矩形、圆形或多边形，在画布拖出轮廓。");
+    return;
+  }
+doc.parts.forEach((p,i)=>btn('tree',`◈  实体 ${i+1} · ${p.w} × ${p.h}`,()=>{vertex=0;commit({...doc,active:i},'base','3d',false)}).classList.toggle('on',i===doc.active));
+ btn('tree','＋ 复制当前实体',()=>addBody(structuredClone(m)));btn('tree','− 删除当前实体',()=>commit({...doc,parts:doc.parts.filter((_,i)=>i!==doc.active),active:0}));$('tree').append(document.createElement('hr'));
+ item(
+    "base",
+    m.shape === "sink"
+      ? "散热器截面"
+      : m.shape === "poly"
+        ? "多边形截面"
+        : m.shape === "rect"
+          ? "▭　草图 01 · 矩形"
+          : "◯　草图 01 · 圆",
+  );
+  item("t", "⬡　拉伸 01");
+  if (m.pattern) item("pattern", m.patternOff?"○ 阵列已停用":"⠿　四孔阵列");
+  m.holes.forEach((q, i) => item(i, `${q.off?"○ 已停用":"⊙"}　通孔 ${i + 1}　Ø${q.d}`));
+  (m.openings??[]).forEach((_,i)=>btn("tree",`◇ 开口 ${i+1} · 删除`,()=>change(o=>o.openings.splice(i,1),"base")));
+  function field(name, key, obj = m) {
+    let label = document.createElement("label"),
+      input = document.createElement("input");
+    label.textContent = name;
+    input.type = "number";
+    input.step = "0.1";
+    input.value = obj[key] ?? 1;
+    input.onchange = () => {
+      let val = input.valueAsNumber;
+      if (
+        !change((o) => {
+          (obj === m ? o : o.holes[sel])[key] = val;
+          if (key === "w" && o.shape === "disk") o.h = val;
+        })
+      )
+        input.value = obj[key] ?? 1;
+    };
+    label.append(input);
+    $("props").append(label);
+  }
+  if (sel === "base") {
+    field(m.shape === "disk" ? "直径" : "宽度", "w");
+    if (["poly", "sink"].includes(m.shape)) field("高度", "h");
+    if (m.shape === "sink") {
+      field("鳍片数", "fins");
+      field("片厚", "fin");
+      field("底板厚度", "base");
+    }
+    if (m.shape === "rect") {
+      field("高度", "h");
+      field("圆角 R", "r");
+    }
+    field("拉伸厚度", "t");
+  } else if (sel === "t") field("拉伸厚度", "t");
+  if (sel === "base" || sel === "t") {
+    if (!solid.cuts.length&&!m.openings?.length) field("顶面比例", "topScale");
+  } else if (sel === "pattern") {
+    field("孔径 Ø", "d");
+    field("中心到边", "inset");
+    btn('props',m.patternOff?'启用阵列':'停用阵列',()=>change(o=>o.patternOff=!o.patternOff));
+    btn("props", "移除阵列", () => change((o) => (o.pattern = false), "base"));
+  } else {
+    let q = m.holes[sel];
+    field("孔径 Ø", "d", q);
+    field("中心 X", "x", q);
+    field("中心 Y", "y", q);
+    btn('props',q.off?'启用通孔':'停用通孔',()=>change(o=>o.holes[sel].off=!q.off));
+    btn("props", "删除通孔", () =>
+      change((o) => o.holes.splice(sel, 1), "base"),
+    );
+  }
+  if(sel==='base'&&m.shape==='poly')vertexTools(btn);
+ if(sel==='base'){for(const [name,k] of [['位置 X','dx'],['位置 Y','dy'],['位置 Z','dz'],['密度 g/cm³','density']])field(name,k)}
+ const xyz=a=>a.map(v=>+v.toFixed(3)).join(' / ');
+ $('props').insertAdjacentHTML('beforeend',`<hr><small>当前实体 · ${(solid.volume*m.density/1000).toFixed(3)} g<br>质心 XYZ · ${xyz(solid.center.map((x,i)=>x+[m.dx,m.dy,m.dz][i]))}<br>包围尺寸 · ${xyz(solid.hi.map((x,i)=>x-solid.lo[i]))}<br>工程总质量 · ${meshes.reduce((v,s,i)=>v+s.volume*doc.parts[i].density/1000,0).toFixed(3)} g</small>`);
+  $("props").insertAdjacentHTML(
+    "beforeend",
+    "<hr><small>原点位于轮廓中心，X 向右，Y 向上。<br>四孔阵列随板边移动，独立孔保留中心坐标。尺寸按回车生效。</small>",
+  );
+}
+function view(v) {
+  draft = [];
+  mode = v;
+  start = null;
+  $("msg").textContent = "";
+  render();
+}
+for (let id of ["rect", "disk", "sketch", "hole"])
+  $(id).onclick = () => view(id);
+function camera(y, p) {
+  yaw = y;
+  pitch = p;
+  zoom = 1;pan=[0,0];
+  view("3d");
+}
+$("iso").onclick = canvas.ondblclick = () => camera(-0.53, 0.73);
+$("topView").onclick = () => camera(0, Math.PI / 2);
+$("front").onclick = () => camera(0, 0);
+$("pull").onclick = () => {
+  sel = "t";
+  $("iso").click();
+  $("props").querySelector("input").select();
+};
+$("array").onclick = () =>
+  m.pattern
+    ? ((sel = "pattern"), render())
+    : change((o) => {
+        o.pattern = true;o.patternOff=false;
+        o.inset = +(Math.min(o.w, o.h) * 0.16).toFixed(1);
+        o.d = Math.min(5, o.inset);
+      }, "pattern");
+$("fresh").onclick = () => apply(null, "base", "rect");
+$("example").onclick = () => apply(starter, "base", "3d");
+function historyMove(from, to) {
+  if (from.length) {
+    to.push(doc);
+    let next = from.pop();
+    commit(next,"base","3d",false);
+  }
+}
+$("undo").onclick = () => historyMove(past, future);
+$("redo").onclick = () => historyMove(future, past);
+window.onkeydown = (e) => {
+  if (["poly","opening"].includes(mode) && e.target.tagName !== "INPUT") {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      return closeDraft();
+    }
+    if (e.key === "Backspace") {
+      draft.pop();
+      preview();
+      return;
+    }
+  }
+  if (e.key === "Escape") view(m ? "3d" : "rect");
+  if (e.ctrlKey && ["z", "y"].includes(e.key)) {
+    e.preventDefault();
+    $(e.key === "z" ? "undo" : "redo").click();
+  }
+};
+canvas.onpointerdown = (e) => canvas.setPointerCapture(e.pointerId);
+canvas.onpointermove = (e) => {
+  if(e.buttons===4||e.buttons===1&&e.shiftKey){pan[0]+=e.movementX;pan[1]+=e.movementY;draw()}else if (e.buttons === 1) {
+    yaw += e.movementX * 0.01;
+    pitch += e.movementY * 0.01;
+    draw();
+  }
+};
+canvas.onwheel = (e) => {
+  e.preventDefault();
+  zoom = Math.min(12, Math.max(0.2, zoom * Math.exp(-e.deltaY * 0.001)));
+  draw();
+};
+const xy = (e) => [
+    e.clientX - stage.getBoundingClientRect().left - stage.clientWidth / 2,
+    e.clientY - stage.getBoundingClientRect().top - stage.clientHeight / 2,
+  ],
+  mm = (v) => +(v / ratio).toFixed(2);
+svg.onpointerdown = (e) => {
+  let [x, y] = snapped(e);
+ if(mode==='sketch'&&e.target.hasAttribute('data-point')){vertex=Number(e.target.dataset.point);drag=[x,y];svg.setPointerCapture(e.pointerId);return}
+  if (["poly","opening"].includes(mode)) {
+    if (draft.length >= 3 && Math.hypot(x - draft[0][0], y - draft[0][1]) < 10)
+      return closeDraft();
+    draft.push([x, y]);
+    preview();
+    return;
+  }
+  if (mode === "hole") {
+    change(
+      (o) => o.holes.push({ x: mm(x), y: mm(-y), d: diam }),
+      m.holes.length,
+    );
+    return;
+  }
+  if (["rect", "disk"].includes(mode)) {
+    start = [x, y];
+    svg.setPointerCapture(e.pointerId);
+  }
+};
+svg.onpointermove = (e) => {
+  if(drag){const [x,y]=snapped(e);const pts=solid.rings[0].map(([u,v],i)=>i===vertex?[x,y]:[u*ratio,-v*ratio]);$('ghost').setAttribute('d','M'+pts.join('L')+'Z');return}
+ if (["poly","opening"].includes(mode)) return preview(snapped(e));
+  if (!start) return;
+  let [x, y] = snapped(e),
+    [u, v] = start,
+    r = Math.hypot(x - u, y - v);
+  $("ghost").setAttribute(
+    "d",
+    mode === "rect"
+      ? `M${u} ${v}H${x}V${y}H${u}Z`
+      : `M${u - r} ${v}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0`,
+  );
+};
+svg.onpointerup = (e) => {
+ if(drag){const [x,y]=snapped(e);const moved=Math.hypot(x-drag[0],y-drag[1])>2;drag=null;if(moved)moveVertex([mm(x),mm(-y)]);render();return}
+  if (!start) return;
+  let [x, y] = snapped(e),
+    a = Math.abs(x - start[0]),
+    b = Math.abs(y - start[1]),
+    w = mode === "rect" ? mm(a) : mm(2 * Math.hypot(a, b));
+  start = null;
+  apply(
+    {
+      ...starter,
+      shape: mode,
+      w,
+      h: mode === "rect" ? mm(b) : w,
+      r: 0,
+      pattern: false,
+      holes: [],
+    },
+    "base",
+    "sketch",
+  );
+  draw();
+};
+svg.onpointercancel = () => {drag=null;
+  start = null;
+  draw();
+};
+function download(data, name) {
+  let a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([data]));
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+$("save").onclick = () =>
+  download(JSON.stringify(doc, null, 2), "Matter.forge.json");
+$("exportSTL").onclick = () => download(stl(scene), "Matter.stl");
+$("openFile").onclick = () => $("file").click();
+$("file").onchange = async (e) => {
+  try {
+    const f = e.target.files[0];
+    if (!f) return;
+    if (f.size > 4000000) throw Error();
+    let obj = JSON.parse(await f.text());
+    if (!obj) throw Error();
+    commit(obj);
+  } catch {
+    $("msg").textContent = "无法读取工程";
+  } finally {
+    e.target.value = "";
+  }
+};
+function preview(end) {
+  const pts = end ? [...draft, end] : draft;
+  $("ghost").setAttribute("d", pts.length ? "M" + pts.join("L") : "");
+}
+function closeDraft() {
+  if (draft.length < 3) {
+    $("msg").textContent = "至少选择三个点";
+    return;
+  }
+  if(mode==="opening")return change(o=>(o.openings??=[]).push(draft.map(([x,y])=>[mm(x),mm(-y)])),"base","sketch");
+  const span = (i) => {
+    const v = draft.map((p) => p[i]);
+    return mm(Math.max(...v) - Math.min(...v));
+  };
+  apply(
+    {
+      ...starter,
+      w: span(0),
+      h: span(1),
+      shape: "poly",
+      profile: draft.map(([x, y]) => [x, -y]),
+      pattern: false,
+      holes: [],
+      r: 0,
+    },
+    "base",
+    "sketch",
+  );
+}
+$("poly").onclick = () => {
+  view("poly");
+  $("poly").blur();
+};
+$("sink").onclick = () => {
+  apply(
+    {
+      ...starter,
+      shape: "sink",
+      w: 80,
+      h: 30,
+      t: 50,
+      base: 5,
+      fins: 12,
+      fin: 2,
+      r: 0,
+      holes: [],
+      pattern: false,
+    },
+    "base",
+    "3d",
+  );
+  camera(-0.5, 0.46);
+};
+apply(starter, "base", "3d", false);
+new ResizeObserver(draw).observe(stage);
+
+let snap=true;
+$('snap').onclick=()=>{snap=!snap;$('snap').textContent=snap?'吸附 1 mm':'自由坐标'};
+$('addBody').onclick=()=>{vertex=0;addBody({...starter,w:40,h:30,r:0,holes:[],pattern:false})};
+function snapped(e){const q=xy(e);if(!snap||e.altKey)return q;if(mode==='poly'&&draft.length&&Math.hypot(q[0]-draft[0][0],q[1]-draft[0][1])<10)return draft[0];return q.map(x=>Math.round(x/ratio)*ratio)}
+function editProfile(pts){const min=[0,1].map(i=>Math.min(...pts.map(p=>p[i]))),max=[0,1].map(i=>Math.max(...pts.map(p=>p[i]))),[x,y]=min.map((v,i)=>(v+max[i])/2);
+ return change(o=>{o.profile=pts;o.w=max[0]-min[0];o.h=max[1]-min[1];o.dx+=x;o.dy+=y;for(const loop of o.openings??[])for(const p of loop){p[0]-=x;p[1]-=y}for(const q of o.holes){q.x-=x;q.y-=y}},'base','sketch')}
+function moveVertex(point){const pts=solid.rings[0].slice();pts[vertex]=point;return editProfile(pts)}
+function vertexTools(btn){const pts=solid.rings[0],a=pts[vertex],b=pts[(vertex+1)%pts.length];$('props').insertAdjacentHTML('beforeend',`<hr><small>顶点 ${vertex+1} / ${pts.length} · 轮廓中心坐标</small>`);
+ for(const i of [0,1]){const l=document.createElement('label'),f=document.createElement('input');l.textContent=i?'顶点 Y':'顶点 X';f.type='number';f.step='.1';f.value=+a[i].toFixed(4);f.onchange=()=>{const p=a.slice();p[i]=f.valueAsNumber;if(!moveVertex(p))f.value=a[i]};l.append(f);$('props').append(l)}
+ btn('props','下一顶点 →',()=>{vertex=(vertex+1)%pts.length;view('sketch')});btn('props','插入顶点',()=>{let p=pts.slice();p.splice(vertex+1,0,[(a[0]+b[0])/2+(b[1]-a[1])*.1,(a[1]+b[1])/2-(b[0]-a[0])*.1]);if(editProfile(p)){vertex++;render()}});btn('props','删除顶点',()=>editProfile(pts.filter((_,i)=>i!==vertex))).disabled=pts.length<=3;
+ const l=document.createElement('label'),f=document.createElement('input');l.textContent='弧高 mm';f.type='number';f.value=2;l.append(f);$('props').append(l);btn('props','下一边转圆弧 · 折线近似',()=>{const h=f.valueAsNumber,len=Math.hypot(a[0]-b[0],a[1]-b[1]);if(!h||Math.abs(h)>len/2){$('msg').textContent='弧高非零且不超过半弦长';return}let p=pts.slice();p.splice(vertex,1,...arcPoints(a,b,2*h/len));editProfile(p)})}
+
+$("opening").onclick=()=>{view("opening");$("opening").blur()};
+
+</script></html>

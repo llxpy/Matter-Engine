@@ -5,9 +5,20 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"strconv"
 
 	"matter"
 )
+
+// A null or fractional slot must not accidentally consume camera zero's updates.
+func (id *ObserverID) UnmarshalJSON(data []byte) error {
+	n, err := strconv.Atoi(string(data))
+	if err != nil {
+		return errors.New("观察者编号须为整数")
+	}
+	*id = ObserverID(n)
+	return nil
+}
 
 // State and Inspection are requested explicitly: a local edit never requires
 // scanning the full inventory or generating geometry for a hidden world.
@@ -35,7 +46,7 @@ type Reply struct {
 }
 
 func (s *Session) reply(result any, err error) Reply {
-	r := Reply{Tick: s.tick, Revision: s.world.Revision(), Pending: s.Pending(), Result: result}
+	r := Reply{Tick: s.tick, Revision: s.View().Revision(), Pending: s.Pending(), Result: result}
 	if err != nil {
 		r.Error = err.Error()
 	}
@@ -77,14 +88,20 @@ func (c Command) meshCells() ([]matter.Cell, error) {
 // Do accepts the same command format as the live protocol. Mesh queries are
 // scoped to the supplied cells. For picking, include intervening occluders.
 func (s *Session) Do(c Command) (any, error) {
-	w := s.world
+	w := s.View()
 	switch c.Action {
-	case "调密度", "挖掘", "放置", "转存":
+	case "调密度", "挖掘", "放置", "转存", "撕裂", "施力", "修复", "推动":
 		e, err := s.Apply(c)
 		if err != nil {
 			return nil, err
 		}
 		return e, nil
+	}
+	if c.Observer != 0 && c.Action != "视野" {
+		return nil, errors.New("只有视野可以指定观察者")
+	}
+	if c.Load != 0 || c.Neighbor != nil || c.Impulse != nil {
+		return nil, errors.New("查询包含无关的载荷或邻格")
 	}
 	if c.Density != nil {
 		return nil, errors.New("只有调密度动作可以指定粒子密度")
@@ -99,12 +116,16 @@ func (s *Session) Do(c Command) (any, error) {
 		return nil, errors.New("指令含无关的时长、编号或取样参数")
 	}
 	ray := c.Action == "射线" || c.Action == "射线挖掘"
-	if c.At != nil && c.Action != "观察" && c.Action != "取样" || c.Cells != nil && c.Action != "网格" && c.Action != "视野" && !ray || !ray && (c.Origin != nil || c.Direction != nil) {
+	if c.At != nil && c.Action != "观察" && c.Action != "取样" && c.Action != "连接" || c.Cells != nil && c.Action != "网格" && c.Action != "局部网格" && c.Action != "视野" && !ray || !ray && (c.Origin != nil || c.Direction != nil) {
 		return nil, errors.New("指令含无关的空间参数")
 	}
 	switch c.Action {
 	case "推进":
 		return s.Advance(c.Ticks)
+	case "运动":
+		return w.Motion(), nil
+	case "结构":
+		return w.Structures(), nil
 	case "状态":
 		return State{s.name, w.Stats(), w.Totals(), w.Bodies()}, nil
 	case "存档":
@@ -122,32 +143,42 @@ func (s *Session) Do(c Command) (any, error) {
 		if c.Store == "" || c.Material == "" {
 			return nil, errors.New("库存需要容器和材料")
 		}
-		return StockView{w.Stored(c.Store, c.Material), w.StoreIDs(c.Store, c.Material)}, nil
+		return w.Stock(c.Store, c.Material), nil
 	case "定位":
 		loc, ok := w.Locate(c.ID)
 		if !ok {
 			return nil, errors.New("粒子编号不存在")
 		}
 		return loc, nil
-	case "观察", "取样":
+	case "观察", "取样", "连接":
 		at, err := c.At.Cell()
 		if err != nil {
 			return nil, err
 		}
+		if c.Action == "连接" {
+			return w.Bonds(at), nil
+		}
 		if c.Action == "观察" {
-			return Inspection{w.Profile(at), w.CellIDs(at), w.Surface(at)}, nil
+			return w.Inspect(at), nil
 		}
 		if c.Limit <= 0 || c.Limit > 65536 || c.Stride < 1 || c.Stride > 1<<29 {
 			return nil, errors.New("取样需要正整数步长和 1 至 65536 的上限")
 		}
 		return w.Samples(at, c.Stride, c.Limit), nil
-	case "网格", "视野", "射线", "射线挖掘":
+	case "网格", "局部网格", "视野", "射线", "射线挖掘":
 		cells, err := c.meshCells()
 		if err != nil {
 			return nil, err
 		}
+		if c.Action == "局部网格" {
+			return w.LocalMesh(cells), nil
+		}
 		if c.Action == "视野" {
-			return s.Frame(cells), nil
+			delta, err := w.Frame(c.Observer, cells)
+			if err != nil {
+				return nil, err
+			}
+			return delta, nil
 		}
 		if !ray {
 			return w.Mesh(cells), nil

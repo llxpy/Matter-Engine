@@ -17,12 +17,18 @@ const modules = [
   "studio/interior.mjs",
   "studio/coast.mjs",
   "studio/coast-shaders.mjs",
+  "studio/resources.mjs",
   "studio/bay.mjs",
+  "studio/poses.mjs",
   "studio/viewport.mjs",
+  "studio/project.mjs",
+  "studio/actors.mjs",
+  "studio/game.mjs",
   "studio/player.mjs",
   "studio/icons.mjs",
   "studio/export.mjs",
   "studio/agent.mjs",
+  "studio/author.mjs",
   "studio/studio.mjs",
 ];
 const [page, css, license, runtime, wasm, ...parts] = await Promise.all([
@@ -56,7 +62,9 @@ const js = parts
 if (!js.includes("bytes ?? wasmBytes"))
   throw new Error("Wasm loader has changed");
 const scripts = `<script id="go-runtime">/* Go LICENSE\n${license}\n*/\n${inline(runtime)}</script>\n<script id="bundle" type="module">\n${payload}\n${inline(js)}\n</script>`;
-const output = page
+await import('./pack-forge.mjs');
+const forgePayload=(await readFile(at('Forge.html'))).toString('base64');
+const output = page.replace('</body>',()=>`<script id="forgeSource" type="application/octet-stream">${forgePayload}</script></body>`)
   .replace(
     '<link rel="stylesheet" href="skin.css">',
     () => `<style>${css}</style>`,

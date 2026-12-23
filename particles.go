@@ -11,6 +11,7 @@ import (
 type IDRange struct {
 	First, Count int
 	Reverse      bool `json:",omitempty"`
+	Attached     bool `json:",omitempty"`
 }
 
 func (r IDRange) at(i int) int {
@@ -22,6 +23,9 @@ func (r IDRange) at(i int) int {
 
 // joinRange only joins runs whose physical order is preserved.
 func (r *IDRange) joinRange(q IDRange) bool {
+	if r.Attached != q.Attached {
+		return false
+	}
 	if (!r.Reverse || r.Count == 1) && (!q.Reverse || q.Count == 1) && r.First+r.Count == q.First {
 		r.Reverse = false
 	} else if (r.Reverse || r.Count == 1) && (q.Reverse || q.Count == 1) && q.First+q.Count == r.First {
@@ -129,7 +133,7 @@ func (p *lot) split(q int) lot {
 		r := &p.ids[n]
 		take := min(q, r.Count)
 		r.Count -= take
-		part := IDRange{First: r.First + r.Count, Count: take}
+		part := IDRange{First: r.First + r.Count, Count: take, Attached: r.Attached}
 		if r.Reverse {
 			part.First, part.Reverse = r.First, take > 1
 			r.First += take
@@ -181,6 +185,9 @@ func (c *column) add(m string, d int, p lot) {
 // SetDensity repacks the top stratum in one column. A partial final voxel still
 // occupies a full height step; rounding occupied space must not create IDs.
 func (w *World) SetDensity(c Cell, d int) ([]Change, error) {
+	if w.motion != nil {
+		return nil, ErrFixed
+	}
 	if d < 1 || d > maxUnits {
 		return nil, ErrDensity
 	}
@@ -247,12 +254,27 @@ func (w *World) StoreIDs(store, material string) []IDRange {
 // Audit sweeps the ownership intervals and their birth ledger. It detects holes,
 // duplicates and wrong material even if the total count happens to match.
 func (w *World) Audit() error {
+	seen := map[string]bool{}
+	end := 1
+	for _, b := range w.bindings {
+		if b.First < end || b.Count <= 0 || b.First > w.issued || b.Count > w.issued-b.First+1 || !named(b.Template) || !named(b.Instance) || seen[b.Instance] || !b.Physics.Valid() {
+			return errors.New("invalid particle binding")
+		}
+		seen[b.Instance] = true
+		end = b.First + b.Count
+	}
 	var all []origin
 	check := func(p lot, m string) error {
 		sum := 0
 		for _, r := range p.ids {
 			if r.First < 1 || r.Count <= 0 || r.Count > w.issued-r.First+1 {
 				return errors.New("invalid particle range")
+			}
+			if r.Attached {
+				b := w.binding(r.First)
+				if b == nil || r.First+r.Count > b.First+b.Count {
+					return errors.New("invalid attached particle range")
+				}
 			}
 			sum += r.Count
 			all = append(all, origin{r, m})
@@ -279,6 +301,11 @@ func (w *World) Audit() error {
 	}
 	for _, s := range w.stores {
 		for m, p := range s {
+			for _, r := range p.ids {
+				if r.Attached {
+					return errors.New("stored particle still attached")
+				}
+			}
 			if err := check(*p, m); err != nil {
 				return err
 			}
@@ -303,5 +330,5 @@ func (w *World) Audit() error {
 	if next != w.issued+1 || j != len(w.origins) {
 		return errors.New("particle inventory incomplete")
 	}
-	return nil
+	return w.auditBonds()
 }

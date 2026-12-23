@@ -13,14 +13,18 @@ import (
 // Store only authoritative data. Quantities, heights, support edges and the
 // capacity counter are reconstructed rather than trusted to the checkpoint.
 type snapshot struct {
-	Format   string
-	Revision uint64
-	Issued   int
-	Origins  []origin
-	Defaults map[string]int
-	Columns  []savedColumn
-	Stores   map[string]map[string][]IDRange
-	Bodies   []Body
+	Motion     *MotionState `json:",omitempty"`
+	Format     string
+	Revision   uint64
+	Issued     int
+	Origins    []origin
+	Scars      []scar             `json:",omitempty"`
+	Bindings   []Binding          `json:",omitempty"`
+	Properties map[string]Physics `json:",omitempty"`
+	Defaults   map[string]int
+	Columns    []savedColumn
+	Stores     map[string]map[string][]IDRange
+	Bodies     []Body
 }
 
 type savedColumn struct {
@@ -49,7 +53,7 @@ func (w *World) Save() ([]byte, error) {
 	if err := w.Audit(); err != nil {
 		return nil, err
 	}
-	s := snapshot{Format: snapshotFormat, Revision: w.revision, Issued: w.issued, Origins: w.origins,
+	s := snapshot{Motion: w.Motion(), Format: snapshotFormat, Revision: w.revision, Issued: w.issued, Origins: w.origins, Bindings: w.bindings, Scars: w.savedScars(), Properties: w.properties,
 		Defaults: w.defaults, Stores: make(map[string]map[string][]IDRange), Bodies: w.Bodies()}
 	for c, col := range w.cols {
 		sc := savedColumn{Cell: c}
@@ -115,6 +119,12 @@ func Load(data []byte) (*World, error) {
 		return nil, errors.New("incomplete origin ledger")
 	}
 	w.origins = s.Origins
+	w.bindings = s.Bindings
+	for m, p := range s.Properties {
+		if err := w.DefinePhysics(m, p); err != nil {
+			return nil, err
+		}
+	}
 	w.capacityUsed = w.issued
 	// Bound all additions before accumulating, including on wasm32. Audit
 	// independently checks exact ID coverage and the material of every run.
@@ -186,10 +196,22 @@ func Load(data []byte) (*World, error) {
 	if len(w.cols) != len(s.Columns) || s.Revision < minRevision {
 		return nil, errors.New("incomplete snapshot structure")
 	}
+	w.revision = s.Revision
+	if len(s.Scars) > 0 {
+		w.scars = make(map[Edge]scar, len(s.Scars))
+		for _, v := range s.Scars {
+			if _, dup := w.scars[v.Edge]; dup || !v.Edge.Valid() {
+				return nil, errors.New("invalid or duplicate bond")
+			}
+			w.scars[v.Edge] = v
+		}
+	}
 	if err := w.Seal(); err != nil {
 		return nil, err
 	}
-	w.revision = s.Revision
+	if err := w.restoreMotion(s.Motion); err != nil {
+		return nil, err
+	}
 	w.dirty = nil
 	return w, nil
 }

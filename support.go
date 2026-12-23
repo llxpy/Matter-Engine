@@ -81,6 +81,7 @@ func (p *pending) Pop() any          { a := *p; x := a[len(a)-1]; *p = a[:len(a)
 
 func (w *World) settle(c Cell) []Change {
 	w.revision++
+ w.refreshBonds(c)
 	w.dirty = []Cell{c}
 	col := w.cols[c]
 	if len(col.stack) == 0 {

@@ -65,6 +65,7 @@ const uiFields = {
   显示计时: flag,
   显示进度: flag,
   允许采集: flag,
+  点击载荷: interval(0, 1000000, true),
   目标数量: interval(1, 100000, true),
 };
 function validateFields(input, schema) {
@@ -86,14 +87,19 @@ function validateLook(scene) {
   }
   validateFields(scene.界面 ?? {}, uiFields);
 }
-function physicalScene({ 材质, 界面, ...recipe }) {
+function physicalScene({ 材质, 界面, 对象, 事件, ...recipe }) {
   return recipe;
 }
 function resolveStyle(f, map) {
   const label = tag(f),
     target = f.Body || f.Material,
     group = f.Body?.split("/")[0];
-  const m = { ...map.get(label), ...map.get(group), ...map.get(target) };
+  const m = {
+    ...map.get(label),
+    ...map.get(group),
+    ...map.get(target),
+    ...f.style,
+  };
   const name =
     m.纹理 ?? (Object.hasOwn(natural, label) ? natural[label] : "纯色");
   const glossy = ["冰晶", "金属", "水波"].includes(name),

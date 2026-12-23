@@ -1,0 +1,16 @@
+import {createBackend} from './backend.mjs';
+const $=id=>document.getElementById(id),canvas=$('view');
+async function main(){const renderer=await createBackend(canvas);canvas.dataset.gpu=renderer.gpu;
+ let clips=[],time=0,playing=true,busy=false,yaw,pitch,distance,last=0,samples=[];
+ const controls=['res','ibl','ev','aa','ao','bloom','dof','shadow'];
+ function configure(){const q=Object.fromEntries(controls.map(k=>[k,$(k).type==='checkbox'?$(k).checked:Number($(k).value)]));renderer.quality({...q,h:q.res});samples=[];$('stats').textContent='采集中…'}
+ for(const k of controls)$(k).onchange=configure;
+ $('home').onclick=()=>{yaw=Math.atan2(1.65,2.60);pitch=Math.atan2(.87,Math.hypot(1.65,2.60));distance=new URLSearchParams(location.search).has('job')?4.45:Math.hypot(1.65,.87,2.60);for(const k of controls.slice(1)){const e=$(k);if(e.type==='checkbox')e.checked=e.defaultChecked;else e.value=e.defaultValue;}configure()};$('home').click();
+ async function load(file){if(busy||!file)return;busy=true;$('error').textContent='正在读取资产…';try{if(file.size>128*1024*1024)throw Error('单个 GLB 上限 128 MiB');const local=typeof file!=='string',bytes=local?await file.arrayBuffer():await (await fetch(file)).arrayBuffer();const m=await renderer.load(bytes);clips=m.clips;$('name').textContent=local?file.name:file;$('meta').textContent=`${m.meshes} 网格 · ${m.materials} 材质 · ${m.images} 贴图 · ${clips.length} 动作`;$('anim').hidden=!clips.length;$('clip').replaceChildren(...clips.map((c,i)=>new Option(c.name,i)));time=0;playing=true;$('play').textContent='暂停';$('error').textContent='';samples=[];}catch(e){$('error').textContent=e.message}finally{busy=false}}
+ $('open').onclick=()=>$('file').click();$('file').onchange=e=>{load(e.target.files[0]);e.target.value=''};for(const name of ['fox','lantern'])$(name).onclick=()=>load(name==='fox'?'Fox.glb':'Lantern.glb');
+ window.ondragover=e=>e.preventDefault();window.ondrop=e=>{e.preventDefault();load(e.dataTransfer.files[0])};
+ canvas.onpointerdown=e=>canvas.setPointerCapture(e.pointerId);canvas.onpointermove=e=>{if(e.buttons===1){yaw-=e.movementX*.009;pitch=Math.min(1.5,Math.max(-1.5,pitch+e.movementY*.009))}};canvas.onwheel=e=>{e.preventDefault();distance=Math.min(14,Math.max(.4,distance*Math.exp(e.deltaY*.001)))};
+ $('play').onclick=()=>{playing=!playing;$('play').textContent=playing?'暂停':'播放'};$('clip').onchange=()=>time=0;$('seek').oninput=()=>{if(playing)$('play').click();time=clips[$('clip').selectedIndex].duration*Number($('seek').value)/1000};
+ if(new URLSearchParams(location.search).has('job')) $('file').dataset.ready='yes';else await load('Lantern.glb');function frame(now){const dt=now-last;if(last&&!busy)samples.push(dt);last=now;const clip=$('clip').selectedIndex,duration=clips[clip]?.duration;if(playing&&duration){time=(time+Math.min(dt,100)/1000)%duration;$('seek').value=1000*time/duration}
+ const d=distance*Math.cos(pitch);renderer.draw({eye:[d*Math.sin(yaw),.05+distance*Math.sin(pitch),d*Math.cos(yaw)],clip,time});if(samples.length>=180){const mean=samples.reduce((a,b)=>a+b)/samples.length,p95=samples.sort((a,b)=>a-b)[170];$('stats').textContent=`${canvas.width} × ${canvas.height} · 180 帧平均 ${mean.toFixed(1)} ms · P95 ${p95.toFixed(1)} ms`;samples=[]}requestAnimationFrame(frame)}requestAnimationFrame(frame)}
+main().catch(e=>{$('error').textContent=e.message;console.error(e)});

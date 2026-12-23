@@ -82,7 +82,7 @@ func TestCheckpointQueueValidation(t *testing.T) {
 	if events, err := r.Advance(0); err != nil || len(events) != 2 {
 		t.Fatal("same-tick jobs lost", err)
 	}
-	for _, bad := range []job{{3, 0, 0}, {3, 2, 0}, {3, 3, 0}, {2, 1, 0}, {7, 1, 0}, {3, 1, -1}, {3, 1, 2}, {maxTime + 1, 1, 0}} {
+	for _, bad := range []job{{Due: 3}, {Due: 3, Order: 2}, {Due: 3, Order: 3}, {Due: 2, Order: 1}, {Due: 7, Order: 1}, {Due: 3, Order: 1, Rule: -1}, {Due: 3, Order: 1, Rule: 2}, {Due: maxTime + 1, Order: 1}} {
 		c.Queue[0] = bad
 		data, err := json.Marshal(c)
 		if err != nil {

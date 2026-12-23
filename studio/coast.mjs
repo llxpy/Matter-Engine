@@ -1,6 +1,6 @@
 import { coastAdd, coastUnit, coastCross } from "./surface.mjs";
 import { workshop } from "./workshop.mjs";
-import { buildCoupe } from "./coupe.mjs";
+import { buildCoupe, coupeLights } from "./coupe.mjs";
 // Meter-scale coastal district. The JSON stores a repeatable plan, not triangle soup.
 const coastDefaults = {
   种子: 713,
@@ -113,23 +113,14 @@ function coastScene(input = {}) {
     },
   };
 }
-function cityGeometry(scene) {
-  const cfg = coastConfig(scene.街区),
-    rnd = coastRandom(cfg.种子),
-    pi = Math.PI,
-    cos = Math.cos,
-    sin = Math.sin;
-  const add = coastAdd,
+function meshWriter(capacity) {
+  const { sin, cos, PI: pi } = Math,
+    add = coastAdd,
     unit = coastUnit,
     cross = coastCross,
     up = [0, 1, 0];
-  let data = new Float32Array(1048576),
+  let data = new Float32Array(capacity),
     offset = 0;
-  const styles = new Map(scene.材质.map((v) => [v.名称, v]));
-  const finish = (key, base) =>
-    styles.has(key) && styles.get(key).底色
-      ? parseInt(styles.get(key).底色.slice(1), 16)
-      : base;
   // Vertex: position, unit normal, sRGB, material ID. Geometry is batched by pass.
   function vertex(a, n, c, k) {
     if (offset + 10 > data.length) {
@@ -199,6 +190,39 @@ function cityGeometry(scene) {
       d = q;
     }
   }
+  return {
+    box,
+    tube,
+    vertex,
+    quad,
+    planes: () => offset / 10,
+    finishMesh: () => data.subarray(0, offset),
+  };
+}
+function coupeColor(i) {
+  return [0xb3152b, 0xc3d4dc, 0x172936, 0xe5c184, 0x263844][i % 5];
+}
+function coupeGeometry(near) {
+  const writer = meshWriter(near ? 2097152 : 524288);
+  buildCoupe(writer, near);
+  return writer.finishMesh();
+}
+function cityGeometry(scene) {
+  const cfg = coastConfig(scene.街区),
+    rnd = coastRandom(cfg.种子),
+    pi = Math.PI,
+    cos = Math.cos,
+    sin = Math.sin;
+  const add = coastAdd,
+    unit = coastUnit,
+    cross = coastCross,
+    up = [0, 1, 0];
+  const { box, tube, vertex, quad, planes, finishMesh } = meshWriter(1048576);
+  const styles = new Map(scene.材质.map((v) => [v.名称, v]));
+  const finish = (key, base) =>
+    styles.has(key) && styles.get(key).底色
+      ? parseInt(styles.get(key).底色.slice(1), 16)
+      : base;
   const lamps = [];
   const steel = 0x343941,
     stone = 0xb7aca3,
@@ -206,7 +230,7 @@ function cityGeometry(scene) {
     hot = 0xffb461,
     pink = finish("霓虹", 0xff416c);
   // Material IDs: 1 asphalt 2 sea 3 glazing 4 emissive 5 foliage 6 curb 7 paint 8 tower 9 paint coat 10 concrete 11 bark 12 glow 13 automotive glass 14 metal.
-  const planes = () => offset / 10;
+
   function plane(x, x1, z, z1, y, col, k) {
     quad([x, y, z], [x, y, z1], [x1, y, z1], [x1, y, z], col, k, up);
   }
@@ -240,7 +264,6 @@ function cityGeometry(scene) {
   const cars = Array.from({ length: cfg.车辆 }, (_, i) => [
     [5.83, -6.62, 1.55, -2.67][i % 4],
     i === 0 ? 3 : i === 1 ? -4 : -3 - i * 9 - coastRandom(i + cfg.种子)() * 6,
-    finish("车漆", [0xb3152b, 0xc3d4dc, 0x172936, 0xe5c184, 0x263844][i % 5]),
     i % 2 === 0 ? -1 : 1,
   ]);
   const groundDetails = planes();
@@ -464,9 +487,7 @@ function cityGeometry(scene) {
       0x77929a,
       8,
     );
-  const carStart = planes();
-  for (const args of cars) buildCoupe({ vertex, tube, box, lamps }, ...args);
-  const carEnd = planes();
+  for (const car of cars) coupeLights(lamps, ...car);
   for (const z of [-16, -98]) {
     tube([7.8, 0.22, z], [7.8, 6.13, z], 0.12, 0.09, steel);
     tube([7.8, 6.1, z], [-2, 6.1, z], 0.1, 0.07, steel);
@@ -539,9 +560,7 @@ function cityGeometry(scene) {
     occupancy,
     shopStart,
     cars,
-    carStart,
-    carEnd,
-    data: data.slice(0, offset),
+    data: finishMesh(),
     groundEnd,
     groundDetails,
     glowStart,
@@ -554,6 +573,8 @@ export {
   coastConfig,
   coastRandom,
   cityGeometry,
+  coupeGeometry,
+  coupeColor,
   coastAdd,
   coastUnit,
   coastCross,

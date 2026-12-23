@@ -1,4 +1,4 @@
-import { precisionParts } from "./precision.mjs";
+import { precisionParts, cableLoop } from "./precision.mjs";
 // Bay 07. Local coordinates are across the door, height above slab, depth inside.
 // Boxes also populate the coarse occupancy field sampled by the indoor shader.
 function workshop({ box, tube, vertex, lamps, random, finish, power }) {
@@ -280,19 +280,30 @@ function workshop({ box, tube, vertex, lamps, random, finish, power }) {
     );
   }
   B(0.335, 2.091, 7.141, 0.754, 0.045, 0.134, zinc, metal);
-  for (let j = 0; j < 3; j++) {
-    const x = 0.95 + j * 0.206;
-    for (let i = 0; i < 4; i++)
-      wire(
-        (t) => [
-          x + 0.116 * cos(t * pi * 2),
-          1.9 + 0.376 * sin(t * pi * 2),
-          7.022 + i * 0.027,
-        ],
-        0.013,
-        j === 1 ? 0xd35a25 : black,
+  // Reserve the outside diameter, not just the centreline, for every bundle.
+  const rx = 0.116,
+    ry = 0.376,
+    cable = 0.013,
+    peg = 0.015,
+    pegY = 2.27;
+  const pitch = 2 * (rx + cable) + 0.02;
+  const centerY = pegY + peg + cable - ry;
+  for (let j = -1; j <= 1; j++) {
+    const x = 1.156 + j * pitch;
+    for (let i = 0; i < 4; i++) {
+      const depth = 7.022 + i * (2 * cable + 0.001);
+      cableLoop(
+        vertex,
+        P(x, centerY, depth),
+        rx,
+        ry,
+        cable,
+        j === 0 ? 0xd35a25 : black,
+        rubber,
       );
-    T([x, 2.27, 7.2], [x, 2.27, 6.936], 0.015, zinc);
+    }
+    T([x, pegY, 7.26], [x, pegY, 6.936], peg, zinc);
+    disc(x, pegY, 6.936, peg, zinc);
   }
   // Bench motor: cast feet, fins, split housing, rings and axial vent grille.
   const { lathe, bevel, socket } = precisionParts(vertex, P);

@@ -8,11 +8,11 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"matter/internal/desktop"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -62,6 +62,8 @@ func (s studio) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.URL.Path == "/api/config" && r.Method == "GET":
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]any{"base": s.base, "model": s.model, "hasKey": s.key != ""})
+	case r.URL.Path == "/api/build" && r.Method == "POST":
+		s.buildGame(w, r)
 	case r.URL.Path == "/api/chat" && r.Method == "POST":
 		if r.Header.Get("Origin") != "http://"+s.host || r.Header.Get("Content-Type") != "application/json" {
 			http.Error(w, "请求来源无效", 403)
@@ -135,7 +137,7 @@ func main() {
 	address := "http://" + s.host + "/"
 	fmt.Println("Matter Studio", address, "  Ctrl+C to stop")
 	if !*quiet && runtime.GOOS == "windows" {
-		if err := exec.Command("rundll32.exe", "url.dll,FileProtocolHandler", address).Start(); err != nil {
+		if err := desktop.Open(address); err != nil {
 			log.Print(err)
 		}
 	}

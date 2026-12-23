@@ -5,7 +5,13 @@ import "errors"
 // Location identifies a particle in a store or in a cell. When Store is set,
 // the spatial fields are unused. Otherwise Band, Level and Slot match Samples.
 type Location struct {
+	Part              int   `json:"分块首编号,omitempty"`
+	Position          *Vec3 `json:"世界位置,omitempty"`
 	ID                int
+	Template          string  `json:"模型,omitempty"`
+	Instance          string  `json:"来源实例,omitempty"`
+	Attached          bool    `json:"仍连接"`
+	Physics           Physics `json:"物理"`
 	Material, Store   string
 	Cell              Cell
 	Band, Level, Slot int
@@ -27,6 +33,16 @@ func (p lot) indexOf(id int) int {
 	return -1
 }
 
+func (p lot) attachedAt(pos int) bool {
+	for _, r := range p.ids {
+		if pos < r.Count {
+			return r.Attached
+		}
+		pos -= r.Count
+	}
+	return false
+}
+
 // Locate searches current ownership ranges, not the birth ledger. The search
 // needs constant extra space even for lots containing millions of particles.
 func (w *World) Locate(id int) (Location, bool) {
@@ -37,8 +53,8 @@ func (w *World) Locate(id int) (Location, bool) {
 		y := 0
 		for band, l := range col.layers {
 			if pos := l.indexOf(id); pos >= 0 {
-				return Location{ID: id, Material: l.Material, Cell: c, Band: band,
-					Level: y + pos/l.Density, Slot: pos % l.Density}, true
+				return w.describe(Location{ID: id, Material: l.Material, Cell: c, Band: band,
+					Level: y + pos/l.Density, Slot: pos % l.Density}, l.attachedAt(pos)), true
 			}
 			y += l.thickness()
 		}
@@ -46,7 +62,7 @@ func (w *World) Locate(id int) (Location, bool) {
 	for name, store := range w.stores {
 		for material, p := range store {
 			if p.indexOf(id) >= 0 {
-				return Location{ID: id, Material: material, Store: name}, true
+				return w.describe(Location{ID: id, Material: material, Store: name}, false), true
 			}
 		}
 	}

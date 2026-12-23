@@ -56,12 +56,23 @@ func Load(data []byte) (*Session, error) {
 	}
 	orders := make(map[uint64]bool, len(c.Queue))
 	for _, j := range c.Queue {
-		if j.Rule < 0 || j.Rule >= len(s.rules) || j.Order == 0 || j.Order > c.Serial || orders[j.Order] || j.Due < c.Tick || j.Due > maxTime {
+		if j.Order == 0 || j.Order > c.Serial || orders[j.Order] || j.Due < c.Tick || j.Due > maxTime {
 			return nil, errors.New("待处理事件的规则、序号或到期时刻无效")
 		}
 		// Due == Tick is legitimate when the previous batch hit MaxEvents.
 		// The actual trigger must have occurred at some tick in [0, Tick].
-		d := s.rules[j.Rule].Delay
+		var d uint64
+		if j.Wave != nil {
+			if j.Rule != -1 || !j.Wave.valid(w.Revision()) {
+				return nil, errors.New("无效的载荷传递任务")
+			}
+			d = 1
+		} else {
+			if j.Rule < 0 || j.Rule >= len(s.rules) {
+				return nil, errors.New("无效的待处理规则")
+			}
+			d = s.rules[j.Rule].Delay
+		}
 		if j.Due < d || j.Due-d > c.Tick {
 			return nil, errors.New("待处理事件的触发时刻无效")
 		}

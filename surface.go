@@ -5,11 +5,14 @@ import "errors"
 // Face describes one exposed rectangle of a cell. Sides span [Low, High);
 // a horizontal top/bottom sits at Low == High. Body is empty for terrain.
 type Face struct {
+	Part           int `json:",omitempty"`
 	Cell           Cell
 	Material, Body string
 	Side           string
 	Low, High      int
 	Revision       uint64
+	Stress         int  `json:",omitempty"`
+	Cut            bool `json:",omitempty"`
 	owner          *World
 	layer          int
 }
@@ -54,18 +57,46 @@ func (w *World) Surface(c Cell) []Face {
 	}
 	var out []Face
 	emit := func(s span, side string, lo, hi int) {
-		out = append(out, Face{c, s.material, s.body, side, lo, hi, w.revision, w, s.layer})
+		part := 0
+		if w.motion != nil {
+			part = w.motion.owner[c].ID
+		}
+		out = append(out, Face{Part: part, Cell: c, Material: s.material, Body: s.body, Side: side, Low: lo, High: hi, Revision: w.revision, owner: w, layer: s.layer})
 	}
 	for i, s := range own {
 		if i+1 == len(own) || s.high < own[i+1].low {
 			emit(s, "top", s.high, s.high)
 		}
-		if s.low > 0 && (i == 0 || s.low > own[i-1].high) {
+		if w.motion != nil && i == 0 || s.low > 0 && (i == 0 || s.low > own[i-1].high) {
 			emit(s, "bottom", s.low, s.low)
 		}
 	}
+	if len(w.scars) > 0 && len(own) > 0 && own[len(own)-1].body == "" {
+		stress := 0
+		for _, d := range directions {
+			e := edge(c, Cell{c.X + d.dx, c.Z + d.dz})
+			if state, ok := w.scars[e]; ok && state.Rupture == 0 {
+				if v, ok := w.Bond(e.A, e.B); ok {
+					stress = max(stress, int(v.Damage*100/v.Capacity), 1)
+				}
+			}
+		}
+		for i := range out {
+			if out[i].Side == "top" && out[i].layer == len(own)-1 {
+				out[i].Stress = stress
+			}
+		}
+	}
 	for _, d := range directions {
-		other := w.spans(Cell{c.X + d.dx, c.Z + d.dz})
+		neighbor := Cell{c.X + d.dx, c.Z + d.dz}
+		if w.openSeam(c, neighbor) {
+			for _, s := range own {
+				emit(s, d.name, s.low, s.high)
+				out[len(out)-1].Cut = true
+			}
+			continue
+		}
+		other := w.spans(neighbor)
 		j := 0
 		for _, s := range own {
 			lo := s.low

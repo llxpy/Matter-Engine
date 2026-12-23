@@ -17,6 +17,20 @@ type Mesh struct {
 // Mesh visits requested cells in first-occurrence order. Surface accounts for
 // neighboring occluders even when those cells are outside the requested set.
 func (w *World) Mesh(cells []Cell) Mesh {
+	m := w.LocalMesh(cells)
+	if w.motion != nil {
+		for i, f := range m.Faces {
+			p := w.motion.owner[f.Cell]
+			for j := range 4 {
+				m.Vertices[4*i+j] = p.point(m.Vertices[4*i+j])
+			}
+		}
+	}
+	return m
+}
+
+// LocalMesh retains source coordinates for instanced rendering with pose uniforms.
+func (w *World) LocalMesh(cells []Cell) Mesh {
 	var m Mesh
 	seen := make(map[Cell]bool)
 	for _, c := range cells {
@@ -26,6 +40,10 @@ func (w *World) Mesh(cells []Cell) Mesh {
 		seen[c] = true
 		for _, f := range w.Surface(c) {
 			v := corners(f)
+			// Use exactly the same opening for picking and rasterization.
+			if len(w.scars) != 0 && f.Body == "" {
+				w.insetSeams(c, &v)
+			}
 			i := len(m.Vertices)
 			m.Vertices = append(m.Vertices, v[:]...)
 			m.Indices = append(m.Indices, i, i+1, i+2, i, i+2, i+3)
@@ -83,6 +101,17 @@ func (m Mesh) Raycast(origin, direction Vec3) (Hit, bool) {
 	length := math.Hypot(math.Hypot(direction[0], direction[1]), direction[2])
 	nearest := math.Inf(1)
 	for i, f := range m.Faces {
+		if f.Part != 0 {
+			if t, ok := quadHit(m.Vertices[4*i:4*i+4], origin, direction); ok && t < nearest {
+				nearest = t
+				var pt Vec3
+				for j := range pt {
+					pt[j] = origin[j] + t*direction[j]
+				}
+				best = Hit{Face: f, Point: pt, Distance: t * length}
+			}
+			continue
+		}
 		// Each pair of triangles fills an axis-aligned rectangle. Its first
 		// and third vertices bound the two tangents and share the plane axis.
 		a, b := m.Vertices[4*i], m.Vertices[4*i+2]
@@ -112,4 +141,60 @@ func (m Mesh) Raycast(origin, direction Vec3) (Hit, bool) {
 		best = Hit{Face: f, Point: p, Distance: t * length}
 	}
 	return best, !math.IsInf(nearest, 1)
+}
+
+// Only separate exposed, fully bound columns. Loose overlays and rigid
+// supports keep their old geometry; their logical edge may still be broken.
+func (w *World) openSeam(a, b Cell) bool {
+	if !w.severed(a, b) {
+		return false
+	}
+	for _, c := range []Cell{a, b} {
+		col := w.cols[c]
+		if col == nil || len(col.stack) != 0 || len(col.layers) == 0 {
+			return false
+		}
+		top := col.layers[len(col.layers)-1]
+		if !top.ids[len(top.ids)-1].Attached {
+			return false
+		}
+	}
+	return true
+}
+func (w *World) insetSeams(c Cell, v *[4]Vec3) {
+	const lip = 0.045
+	for _, d := range directions {
+		if !w.openSeam(c, Cell{c.X + d.dx, c.Z + d.dz}) {
+			continue
+		}
+		for i := range v {
+			if d.dx != 0 && v[i][0] == float64(c.X+max(0, d.dx)) {
+				v[i][0] -= float64(d.dx) * lip
+			}
+			if d.dz != 0 && v[i][2] == float64(c.Z+max(0, d.dz)) {
+				v[i][2] -= float64(d.dz) * lip
+			}
+		}
+	}
+}
+
+func quadHit(v []Vec3, o, d Vec3) (float64, bool) {
+	var u, z, q Vec3
+	for i := range u {
+		u[i] = v[1][i] - v[0][i]
+		z[i] = v[3][i] - v[0][i]
+		q[i] = o[i] - v[0][i]
+	}
+	n := Vec3{u[1]*z[2] - u[2]*z[1], u[2]*z[0] - u[0]*z[2], u[0]*z[1] - u[1]*z[0]}
+	dot := func(a, b Vec3) float64 { return a[0]*b[0] + a[1]*b[1] + a[2]*b[2] }
+	denom := dot(n, d)
+	if math.Abs(denom) < 1e-12 {
+		return 0, false
+	}
+	t := -dot(n, q) / denom
+	for i := range q {
+		q[i] += t * d[i]
+	}
+	a, b := dot(q, u), dot(q, z)
+	return t, t >= 0 && a >= -1e-8 && a <= dot(u, u)+1e-8 && b >= -1e-8 && b <= dot(z, z)+1e-8
 }

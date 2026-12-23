@@ -24,7 +24,7 @@ type RayVector []float64
 func (v *RayVector) UnmarshalJSON(data []byte) error {
 	var p []*float64
 	if err := json.Unmarshal(data, &p); err != nil || len(p) != 3 || p[0] == nil || p[1] == nil || p[2] == nil {
-		return errors.New("射线坐标或方向必须由三个数值组成")
+		return errors.New("射线坐标、方向或冲量必须由三个数值组成")
 	}
 	*v = RayVector{*p[0], *p[1], *p[2]}
 	return nil
@@ -56,8 +56,9 @@ func (v Coordinates) Cell() (matter.Cell, error) {
 }
 
 type Material struct {
-	Name    string `json:"名称"`
-	Density int    `json:"粒子密度"`
+	Physics *matter.Physics `json:"物理,omitempty"`
+	Name    string          `json:"名称"`
+	Density int             `json:"粒子密度"`
 }
 type Layer struct {
 	Material string `json:"材料"`
@@ -78,9 +79,10 @@ type Stock struct {
 	Qty      int    `json:"数量"`
 }
 type Template struct {
-	Name   string   `json:"名称"`
-	Cells  []Column `json:"地格"`
-	Bodies []Body   `json:"刚体"`
+	Physics *matter.Physics `json:"物理,omitempty"`
+	Name    string          `json:"名称"`
+	Cells   []Column        `json:"地格"`
+	Bodies  []Body          `json:"刚体"`
 }
 type Instance struct {
 	Model  string      `json:"模型"`
@@ -89,6 +91,7 @@ type Instance struct {
 	Turns  int         `json:"旋转"`
 }
 type Scene struct {
+	Dynamic bool `json:"分块动力学,omitempty"`
 	// Presentation data is interpreted by Studio and the player. The physics
 	// kernel accepts it in project files but keeps it out of world snapshots.
 	Coast     json.RawMessage            `json:"街区,omitempty"`
@@ -106,7 +109,13 @@ type Scene struct {
 }
 
 func (t Template) model() (matter.Model, error) {
-	var m matter.Model
+	m := matter.Model{Template: t.Name}
+	if t.Physics != nil {
+		if !t.Physics.Valid() {
+			return m, errors.New("物理属性无效")
+		}
+		m.Physics = *t.Physics
+	}
 	for i, col := range t.Cells {
 		at, err := col.At.Cell()
 		if err != nil {
@@ -167,6 +176,11 @@ func (s Scene) Build() (*Session, error) {
 		if err := w.Define(m.Name, m.Density); err != nil {
 			return nil, fmt.Errorf("材料 %d：%w", i+1, err)
 		}
+		if m.Physics != nil {
+			if err := w.DefinePhysics(m.Name, *m.Physics); err != nil {
+				return nil, fmt.Errorf("材料 %d：%w", i+1, err)
+			}
+		}
 	}
 	root, err := (Template{Cells: s.Cells, Bodies: s.Bodies}).model()
 	if err != nil {
@@ -219,5 +233,8 @@ func (s Scene) Build() (*Session, error) {
 			return nil, fmt.Errorf("刚体 %d：%w", i+1, err)
 		}
 	}
-	return NewSession(s.Name, w, s.Rules)
+	if s.Dynamic && (len(s.Instances) != 1 || len(s.Coast) != 0) {
+		return nil, matter.ErrRig
+	}
+	return newSession(s.Name, w, s.Rules, s.Dynamic)
 }

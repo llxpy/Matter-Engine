@@ -13,6 +13,10 @@ import (
 // Command describes one local edit or a read request. Steps use the same
 // vocabulary on disk, in the Go API and in the live JSONL protocol.
 type Command struct {
+	Impulse   RayVector     `json:"冲量,omitempty"`
+	Neighbor  Coordinates   `json:"邻格,omitempty"`
+	Load      int64         `json:"载荷,omitempty"`
+	Observer  ObserverID    `json:"观察者,omitempty"`
 	Action    string        `json:"动作"`
 	At        Coordinates   `json:"位置,omitempty"`
 	Material  string        `json:"材料,omitempty"`
@@ -40,6 +44,7 @@ type Rule struct {
 	Then   Command `json:"执行"`
 }
 type Event struct {
+	Bond      *matter.Bond    `json:"连接,omitempty"`
 	Tick      uint64          `json:"时刻"`
 	Revision  uint64          `json:"版本"`
 	Cause     string          `json:"规则,omitempty"`
@@ -54,6 +59,7 @@ type Event struct {
 type job struct {
 	Due, Order uint64
 	Rule       int
+	Wave       *wave `json:",omitempty"`
 }
 type agenda []job
 
@@ -78,19 +84,27 @@ type Session struct {
 	triggers     map[string][]int
 	tick, serial uint64
 	queue        agenda
-	visible      map[matter.Cell]visibility
-	tracked      uint64
+	observers    observers
 }
 
 func (s *Session) Name() string { return s.name }
 func (s *Session) Tick() uint64 { return s.tick }
 func (s *Session) Pending() int { return len(s.queue) }
 
-// World exposes the read APIs and native mesh handles of the current world.
+// World exposes the mutable world for legacy integrations only.
+//
+// Deprecated: use View for reads and Apply, DigFace or Advance for writes.
+// Direct writes bypass rules and invalidate all observers.
 func (s *Session) World() *matter.World { return s.world }
 
 func copyEdit(c Command) Command {
 	c.At = slices.Clone(c.At)
+	c.Impulse = slices.Clone(c.Impulse)
+	c.Neighbor = slices.Clone(c.Neighbor)
+	if c.Revision != nil {
+		rev := *c.Revision
+		c.Revision = &rev
+	}
 	if c.Density != nil {
 		d := *c.Density
 		c.Density = &d
@@ -100,6 +114,10 @@ func copyEdit(c Command) Command {
 
 // NewSession takes ownership of a prepared world and seals it after validation.
 func NewSession(name string, w *matter.World, rules []Rule) (*Session, error) {
+	return newSession(name, w, rules, false)
+}
+
+func newSession(name string, w *matter.World, rules []Rule, dynamic bool) (*Session, error) {
 	if w == nil || strings.TrimSpace(name) == "" {
 		return nil, errors.New("请输入名称及初始世界")
 	}
@@ -126,11 +144,25 @@ func NewSession(name string, w *matter.World, rules []Rule) (*Session, error) {
 	if err := w.Seal(); err != nil {
 		return nil, err
 	}
+	if dynamic {
+		if err := w.EnableMotion(); err != nil {
+			return nil, err
+		}
+	}
 	return s, nil
 }
 
 func (c Command) checkEdit() error {
-	if c.Ticks != 0 || c.ID != 0 || c.Stride != 0 || c.Limit != 0 || c.Cells != nil || c.Origin != nil || c.Direction != nil {
+	if c.Action != "推动" && c.Impulse != nil {
+		return errors.New("仅推动接受冲量")
+	}
+	if c.Action != "施力" && c.Action != "修复" && c.Neighbor != nil {
+		return errors.New("当前指令无需邻格")
+	}
+	if c.Action != "撕裂" && c.Action != "施力" && c.Load != 0 {
+		return errors.New("只有施力或撕裂指令接受载荷")
+	}
+	if c.Observer != 0 || c.Ticks != 0 || c.ID != 0 || c.Stride != 0 || c.Limit != 0 || c.Cells != nil || c.Origin != nil || c.Direction != nil {
 		return errors.New("变更指令含多余的查询参数")
 	}
 	if c.Action != "调密度" && c.Density != nil {
@@ -140,6 +172,20 @@ func (c Command) checkEdit() error {
 		return errors.New("只有转存需要目标容器")
 	}
 	switch c.Action {
+	case "推动":
+		if len(c.Impulse) != 3 || c.Store != "" || c.Material != "" || c.Qty != 0 || matter.Vec3(c.Impulse) == (matter.Vec3{}) {
+			return errors.New("推动需要三维非零冲量")
+		}
+	case "施力", "修复":
+		a, err := c.At.Cell()
+		b, err2 := c.Neighbor.Cell()
+		if err != nil || err2 != nil || !((matter.Edge{A: a, B: b}).Valid() || (matter.Edge{A: b, B: a}).Valid()) || c.Store != "" || c.Qty != 0 || c.Material != "" || c.Action == "施力" && (c.Load <= 0 || c.Load > maxTime) {
+			return errors.New("请提供相邻位置与邻格，施力还需正整数载荷")
+		}
+	case "撕裂":
+		if c.Load < 1 || c.Load > maxTime || c.Qty < 1 || strings.TrimSpace(c.Store) == "" || c.Material != "" {
+			return errors.New("撕裂需要正整数载荷、数量和回收容器")
+		}
 	case "挖掘", "放置", "转存":
 		if c.Qty <= 0 || strings.TrimSpace(c.Store) == "" || c.Action != "挖掘" && strings.TrimSpace(c.Material) == "" {
 			return errors.New("请指定容器、正整数数量和所需材料")
@@ -177,16 +223,24 @@ func (s *Session) Apply(c Command) (Event, error) {
 
 func (s *Session) execute(c Command, cause string) (Event, error) {
 	w := s.world
-	s.checkObserver()
+	s.checkObservers()
 	var moves []matter.Change
 	var err error
 	at, _ := c.At.Cell() // checkEdit verified position unless this is a store transfer.
 	switch c.Action {
+	case "推动":
+		err = w.Push(at, matter.Vec3(c.Impulse))
+	case "施力", "修复":
+		return s.actOnBond(c, cause, 0)
 	case "调密度":
 		if _, ok := w.Top(at); !ok {
 			return Event{}, errors.New("该地格没有可调整的粒子层")
 		}
 		moves, err = w.SetDensity(at, *c.Density)
+	case "撕裂":
+		top, _ := w.Top(at)
+		moves, err = w.Tear(at, c.Qty, c.Store, c.Load)
+		c.Material = top.Material
 	case "挖掘":
 		top, ok := w.Top(at)
 		if !ok {
@@ -214,7 +268,7 @@ func (s *Session) execute(c Command, cause string) (Event, error) {
 // DigFace enters the same rule pipeline as a scripted action. A renderer may
 // hold a handle from a previously requested mesh; the world revalidates it.
 func (s *Session) DigFace(f matter.Face, qty int, store string) (Event, error) {
-	s.checkObserver()
+	s.checkObservers()
 	moves, err := s.world.DigFace(f, qty, store)
 	if err != nil {
 		return Event{}, err
@@ -224,12 +278,7 @@ func (s *Session) DigFace(f matter.Face, qty int, store string) (Event, error) {
 
 func (s *Session) commit(c Command, cause string, moves []matter.Change) Event {
 	e := Event{Tick: s.tick, Revision: s.world.Revision(), Cause: cause, Op: copyEdit(c), Changes: moves, Dirty: s.world.DirtyCells()}
-	s.tracked = e.Revision
-	for _, cell := range e.Dirty {
-		if _, ok := s.visible[cell]; ok {
-			s.visible[cell] = stale
-		}
-	}
+	s.observers.edit(e.Revision, e.Dirty)
 	for _, m := range moves {
 		for _, idx := range s.triggers[m.Name] {
 			r := s.rules[idx]
@@ -241,7 +290,7 @@ func (s *Session) commit(c Command, cause string, moves []matter.Change) Event {
 				continue
 			}
 			s.serial++
-			heap.Push(&s.queue, job{s.tick + r.Delay, s.serial, idx})
+			heap.Push(&s.queue, job{Due: s.tick + r.Delay, Order: s.serial, Rule: idx})
 			e.Scheduled++
 		}
 	}
@@ -257,12 +306,24 @@ func (s *Session) Advance(delta uint64) ([]Event, error) {
 	}
 	until := s.tick + delta
 	var events []Event
-	for s.Pending() > 0 && s.queue[0].Due <= until {
+	for (s.Pending() > 0 && s.queue[0].Due <= until) || (s.tick < until && s.world.Awake()) {
 		if len(events) >= MaxEvents {
 			return events, errors.New("单次事件预算耗尽，保留队列；请从当前时刻继续推进")
 		}
+		if s.world.Awake() && (s.Pending() == 0 || s.queue[0].Due > s.tick) {
+			s.tick++
+			s.checkObservers()
+			s.world.StepMotion()
+			s.observers.motion(s.world)
+			events = append(events, Event{Tick: s.tick, Revision: s.world.Revision(), Op: Command{Action: "物理步"}})
+			continue
+		}
 		j := heap.Pop(&s.queue).(job)
 		s.tick = j.Due
+		if j.Wave != nil {
+			events = append(events, s.spread(*j.Wave))
+			continue
+		}
 		r := s.rules[j.Rule]
 		e, err := s.execute(r.Then, r.Name)
 		if err != nil {

@@ -1,7 +1,8 @@
 import { coastAdd, shapeCurve, surfacePatch } from "./surface.mjs";
-function buildCoupe({ vertex, tube, box, lamps }, x, z, col, front) {
-  const p = (u, y, v) => [x + front * u, y, z + front * v],
-    near = Math.abs(z) < 35;
+// One local-space mesh per detail level. Placement and paint are draw parameters.
+function buildCoupe({ vertex, tube, box }, near) {
+  const col = 0xffffff;
+  const p = (u, y, v) => [u, y, v];
   const { sin, cos, PI } = Math,
     dark = 0x10131a,
     alloy = 0xbfc4c9;
@@ -98,7 +99,7 @@ function buildCoupe({ vertex, tube, box, lamps }, x, z, col, front) {
         10,
       );
       patch(
-        (u, t) => coastAdd(side(s, at(u), 0), [-front * s * 0.225, 0, 0], t),
+        (u, t) => coastAdd(side(s, at(u), 0), [-s * 0.225, 0, 0], t),
         arc ? 32 : 4,
         2,
         dark,
@@ -142,11 +143,7 @@ function buildCoupe({ vertex, tube, box, lamps }, x, z, col, front) {
           l = u * 2 - 1;
         return coastAdd(
           hood(l, v),
-          [
-            0,
-            0,
-            front * end * 0.085 * (1 - ((l * 0.902 * width(v)) / 0.88) ** 2),
-          ],
+          [0, 0, end * 0.085 * (1 - ((l * 0.902 * width(v)) / 0.88) ** 2)],
           t,
         );
       },
@@ -158,7 +155,7 @@ function buildCoupe({ vertex, tube, box, lamps }, x, z, col, front) {
         (u, t) => {
           const v = end * 2.3,
             edge = t < 0.75 ? side(s, v, t / 0.75) : shoulder(s, v, 4 - 4 * t);
-          const l = (edge[0] - x) * front * (1 - u * 0.06);
+          const l = edge[0] * (1 - u * 0.06);
           const bevel = 0.085 * (1 - (l / 0.88) ** 2) * sin((u * PI) / 2);
           return p(l, edge[1] - 0.004 * u, v + end * bevel);
         },
@@ -253,7 +250,7 @@ function buildCoupe({ vertex, tube, box, lamps }, x, z, col, front) {
         trim(
           (t) =>
             coastAdd(side(s, d - 0.087 * sin(t * PI), 0.08 + 0.91 * t), [
-              front * s * 0.002,
+              s * 0.002,
               0,
               0,
             ]),
@@ -262,12 +259,7 @@ function buildCoupe({ vertex, tube, box, lamps }, x, z, col, front) {
           0x35111b,
         );
       trim(
-        (t) =>
-          coastAdd(side(s, -0.55 + 0.193 * t, 0.796), [
-            front * s * 0.009,
-            0,
-            0,
-          ]),
+        (t) => coastAdd(side(s, -0.55 + 0.193 * t, 0.796), [s * 0.009, 0, 0]),
         6,
         0.015,
         alloy,
@@ -275,11 +267,7 @@ function buildCoupe({ vertex, tube, box, lamps }, x, z, col, front) {
       );
       trim(
         (t) =>
-          coastAdd(side(s, -0.55 + 0.193 * t, 0.786), [
-            front * s * 0.007,
-            -0.009,
-            0,
-          ]),
+          coastAdd(side(s, -0.55 + 0.193 * t, 0.786), [s * 0.007, -0.009, 0]),
         5,
         0.014,
         dark,
@@ -315,7 +303,7 @@ function buildCoupe({ vertex, tube, box, lamps }, x, z, col, front) {
             );
           patch((u, t) => spoke(t, 2 * u - 1), 2, 5, alloy, 14);
           patch(
-            (u, t) => coastAdd(spoke(t, 1), [-front * s * 0.02, 0, 0], u),
+            (u, t) => coastAdd(spoke(t, 1), [-s * 0.02, 0, 0], u),
             2,
             5,
             0x545560,
@@ -479,12 +467,6 @@ function buildCoupe({ vertex, tube, box, lamps }, x, z, col, front) {
         0,
         0.026,
       );
-    for (const end of [-1, 1])
-      lamps.push([
-        panel(end, 0.617 * s, end === 1 ? 0.528 : 0.63, 0.04),
-        end === 1 ? 0xffe6bf : 0xff1023,
-        end === 1 ? 0.62 : 0.45,
-      ]);
     for (const d of [0.55, 0.697]) {
       const rim = (a, r, l) =>
         panel(-1, s * d + 0.064 * r * cos(a), 0.228 + 0.043 * r * sin(a), l);
@@ -506,4 +488,19 @@ function buildCoupe({ vertex, tube, box, lamps }, x, z, col, front) {
   }
 }
 
-export { buildCoupe };
+// Billboards belong to the static glow pass, even when the body is off screen.
+function coupeLights(lamps, x, z, front) {
+  const offset = 2.3 + 0.085 * (1 - (0.617 / 0.88) ** 2) + 0.04;
+  for (const s of [-1, 1])
+    for (const end of [-1, 1])
+      lamps.push([
+        [
+          x + front * 0.617 * s,
+          end === 1 ? 0.528 : 0.63,
+          z + front * end * offset,
+        ],
+        end === 1 ? 0xffe6bf : 0xff1023,
+        end === 1 ? 0.62 : 0.45,
+      ]);
+}
+export { buildCoupe, coupeLights };

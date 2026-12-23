@@ -8,8 +8,10 @@ import (
 // Model is a reusable local layout. Cells are seeded first; bodies stack in
 // declaration order. Instances share the design, never particle IDs or support.
 type Model struct {
-	Cells  []ModelCell
-	Bodies []Body
+	Template string
+	Physics  Physics
+	Cells    []ModelCell
+	Bodies   []Body
 }
 
 // ModelCell describes a local coordinate with layers ordered bottom to top.
@@ -38,6 +40,13 @@ func (w *World) Instantiate(model Model, name string, origin Cell, turns int) er
 	if !named(name) || w.names[name] || !valid(origin) || turns < 0 || turns > 3 ||
 		len(model.Cells) == 0 && len(model.Bodies) == 0 {
 		return errors.New("invalid or duplicate model instance")
+	}
+	profile := model.Physics
+	if profile == (Physics{}) {
+		profile = Physics{Mass: 1, Strength: 1}
+	}
+	if !profile.Valid() {
+		return errors.New("invalid model physics")
 	}
 	plan := Model{Cells: make([]ModelCell, len(model.Cells)), Bodies: make([]Body, len(model.Bodies))}
 	for i, c := range model.Cells {
@@ -79,8 +88,23 @@ func (w *World) Instantiate(model Model, name string, origin Cell, turns int) er
 	if err := trial.placeModel(plan); err != nil {
 		return err
 	}
+	first := w.issued + 1
 	if err := w.placeModel(plan); err != nil {
 		return err
+	}
+	if w.issued >= first {
+		template := model.Template
+		if !named(template) {
+			template = name
+		}
+		w.bindings = append(w.bindings, Binding{first, w.issued - first + 1, template, name, profile})
+		for _, cell := range plan.Cells {
+			for _, l := range w.cols[cell.Cell].layers {
+				for i := range l.ids {
+					l.ids[i].Attached = true
+				}
+			}
+		}
 	}
 	w.names[name] = true
 	return nil

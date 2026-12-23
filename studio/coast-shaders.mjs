@@ -22,13 +22,18 @@ layout(location=2) in vec3 rgb;
 layout(location=3) in float mat;
 ${coastCamera}
 uniform bool shadowPass,localPass;
+uniform vec3 placement, vehiclePaint;
 out vec3 P,N,A;
 flat out int kind;
 void main(){
  P=pt;N=norm;A=rgb;kind=int(mat+.5);
- if(localPass){gl_Position=benchProjection(pt);return;}
- if(shadowPass){gl_Position=vec4(lightSpace(pt),1.);return;}
- vec3 q=vec3(pt.x,mirror?-pt.y:pt.y,pt.z)-eye;
+ if(placement.z!=0.){
+  P.xz=P.xz*placement.z+placement.xy;N.xz*=placement.z;
+  if(kind==9)A=vehiclePaint;
+ }
+ if(localPass){gl_Position=benchProjection(P);return;}
+ if(shadowPass){gl_Position=vec4(lightSpace(P),1.);return;}
+ vec3 q=vec3(P.x,mirror?-P.y:P.y,P.z)-eye;
  if(kind==12)q+=(rightAxis*norm.x+upAxis*norm.y)*norm.z;
  float z=dot(q,forwardAxis);
  gl_Position=vec4(vec2(dot(q,rightAxis),dot(q,upAxis))/aperture+lens*z,z*1.00019-.18,z);

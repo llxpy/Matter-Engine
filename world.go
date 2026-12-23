@@ -40,10 +40,14 @@ type column struct {
 }
 
 type World struct {
+	motion       *motionWorld
 	cols         map[Cell]*column
 	stores       map[string]map[string]*lot
 	defaults     map[string]int
 	origins      []origin
+	bindings     []Binding
+	scars        map[Edge]scar
+	properties   map[string]Physics
 	issued       int
 	sealed       bool
 	bodies       []node
@@ -134,13 +138,20 @@ func (w *World) Dig(c Cell, qty int, store string) ([]Change, error) {
 }
 
 func (w *World) take(c Cell, index, qty int, store string) ([]Change, error) {
+	if w.motion != nil {
+		return nil, ErrFixed
+	}
 	col := w.cols[c]
 	if !named(store) || qty <= 0 || col == nil || index < 0 || index >= len(col.layers) || qty > col.layers[index].Qty {
 		return nil, errors.New("invalid store, layer or quantity")
 	}
 	l := &col.layers[index]
 	old := l.thickness()
-	w.deposit(store, l.Material, l.split(qty))
+	removed := l.split(qty)
+	for i := range removed.ids {
+		removed.ids[i].Attached = false
+	}
+	w.deposit(store, l.Material, removed)
 	col.height += l.thickness() - old
 	if l.Qty == 0 {
 		col.layers = removeLayer(col.layers, index)
@@ -169,6 +180,9 @@ func removeLayer(l []stratum, i int) []stratum {
 
 // Drop adds material to a column below any rigid bodies. It also works off camera.
 func (w *World) Drop(store, material string, qty int, c Cell) ([]Change, error) {
+	if w.motion != nil {
+		return nil, ErrFixed
+	}
 	if !valid(c) || qty <= 0 || w.Stored(store, material) < qty {
 		return nil, errors.New("invalid cell or insufficient material")
 	}

@@ -38,12 +38,15 @@ const blank = `{
 }
 `
 
-func positions(out io.Writer, phase string, w *matter.World) {
+func positions(out io.Writer, phase string, w engine.WorldView) {
 	for _, b := range w.Bodies() {
 		fmt.Fprintf(out, "%s：%s 起点 (%d,%d)，底面高度 %d\n", phase, b.Name, b.Origin.X, b.Origin.Z, b.Bottom)
 	}
 }
 func printMoves(out io.Writer, e engine.Event) {
+	if e.Op.Action == "物理步" {
+		return
+	}
 	if e.Cause != "" {
 		fmt.Fprintf(out, "   时刻 %d · 规则 %s：%s\n", e.Tick, e.Cause, e.Op.Action)
 	}
@@ -51,7 +54,9 @@ func printMoves(out io.Writer, e engine.Event) {
 		fmt.Fprintln(out, "   执行失败：", e.Failure)
 		return
 	}
-	if len(e.Changes) == 0 {
+	if b := e.Bond; b != nil {
+		fmt.Fprintf(out, "   %s %v ↔ %v 损伤 %d/%d，断开 %t\n", b.Instance, b.A, b.B, b.Damage, b.Capacity, b.Broken)
+	} else if len(e.Changes) == 0 {
 		fmt.Fprintln(out, "   刚体位置不变")
 	}
 	for _, m := range e.Changes {
@@ -61,7 +66,7 @@ func printMoves(out io.Writer, e engine.Event) {
 		fmt.Fprintf(out, "   已安排 %d 项，调度超限 %d 项\n", e.Scheduled, e.Rejected)
 	}
 }
-func describe(out io.Writer, w *matter.World, c engine.Command, before matter.Band, result any) error {
+func describe(out io.Writer, w engine.WorldView, c engine.Command, before matter.Band, result any) error {
 	at, _ := c.At.Cell()
 	switch v := result.(type) {
 	case engine.Inspection:
@@ -75,6 +80,10 @@ func describe(out io.Writer, w *matter.World, c engine.Command, before matter.Ba
 	case engine.Event:
 		cmd := v.Op
 		switch cmd.Action {
+		case "推动":
+			fmt.Fprintf(out, "推动 %v · 冲量 %v\n", cmd.At, cmd.Impulse)
+		case "施力", "修复":
+			fmt.Fprintln(out, cmd.Action)
 		case "调密度":
 			top := before
 			fmt.Fprintf(out, "调密度 (%d,%d)：%s %d 个粒子，密度 %d → %d\n", at.X, at.Z, top.Material, top.Qty, top.Density, *cmd.Density)
@@ -97,7 +106,7 @@ func describe(out io.Writer, w *matter.World, c engine.Command, before matter.Ba
 }
 
 func batch(s *engine.Session, steps []engine.Command, out io.Writer) error {
-	w := s.World()
+	w := s.View()
 	before := w.Totals()
 	fmt.Fprintln(out, s.Name())
 	fmt.Fprintln(out, "数量单位：1 份 = 1 个粒子。粒子密度为每单位体积可容纳的粒子数。")
@@ -171,7 +180,7 @@ func live(s *engine.Session, in io.Reader, out io.Writer) error {
 	if err := scanner.Err(); err != nil {
 		return err
 	}
-	return s.World().Audit()
+	return s.View().Audit()
 }
 
 // Write a fully closed file next to the destination before replacing it.

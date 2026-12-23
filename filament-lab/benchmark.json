@@ -1,0 +1,17 @@
+{
+  "gpu": "ANGLE (Intel, Intel(R) UHD Graphics (0x0000A7A8) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+  "browser": "Edge headless",
+  "metric": "requestAnimationFrame interval, milliseconds",
+  "results": {
+    "1080": {
+      "mean": 18.611666666666665,
+      "p95": 16.800000000000182,
+      "n": 180
+    },
+    "720": {
+      "mean": 17.593333333333334,
+      "p95": 16.90000000000009,
+      "n": 180
+    }
+  }
+}

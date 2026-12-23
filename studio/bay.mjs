@@ -3,12 +3,49 @@ import { linkProgram, gridVertex, hardwareContext } from "./raster.mjs";
 import { coastVertex, coastSky, coastFragment } from "./coast-shaders.mjs";
 import {
   cityGeometry,
+  coupeGeometry,
+  coupeColor,
   coastConfig,
   coastRandom,
   coastAdd,
   coastUnit,
   coastCross,
 } from "./coast.mjs";
+import { ResourceScheduler, visibleSphere } from "./resources.mjs";
+
+function uploadGeometry(gl, data) {
+  const vao = gl.createVertexArray(),
+    vbo = gl.createBuffer();
+  gl.bindVertexArray(vao);
+  gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+  gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+  for (let i = 0; i < 4; i++) {
+    gl.enableVertexAttribArray(i);
+    gl.vertexAttribPointer(i, i === 3 ? 1 : 3, gl.FLOAT, false, 40, i * 12);
+  }
+  gl.bindVertexArray(null);
+  return {
+    value: { vao, count: data.length / 10 },
+    bytes: data.byteLength,
+    dispose() {
+      gl.deleteVertexArray(vao);
+      gl.deleteBuffer(vbo);
+    },
+  };
+}
+function districtKey(scene) {
+  const cfg = coastConfig(scene.街区);
+  // The unlit fixture currently has different geometry and occupancy.
+  return JSON.stringify([
+    cfg.种子,
+    cfg.车辆,
+    cfg.楼栋,
+    cfg.楼高,
+    cfg.棕榈密度,
+    cfg.台灯 === 0,
+    scene.材质?.filter((m) => m.名称 !== "车漆"),
+  ]);
+}
 function gatherCars(gl, program, cars) {
   gl.useProgram(program);
   gl.uniform1i(gl.getUniformLocation(program, "carCount"), cars.length);
@@ -19,15 +56,27 @@ function gatherCars(gl, program, cars) {
     );
 }
 class BayRenderer {
-  constructor(gl, scene) {
+  constructor(gl, scene, resources = new ResourceScheduler()) {
+    this.resources = resources;
+    this.models = new Map();
     this.gl = gl;
     this.canvas = gl.canvas;
     this.cfg = coastConfig(scene.街区);
+    this.key = districtKey(scene);
     this.high = this.cfg.画质 === "高";
-    this.buffers = [];
+
     this.textures = [];
     this.programs = [];
     this.frames = [];
+    try {
+      this.initialize(scene);
+    } catch (error) {
+      this.dispose();
+      throw error;
+    }
+  }
+  initialize(scene) {
+    const { gl, resources } = this;
     const program = (v, f) => {
       const id = linkProgram(gl, v, f);
       this.programs.push(id);
@@ -40,14 +89,12 @@ class BayRenderer {
       `#version 300 es
  precision highp float;void main(){}`,
     );
-    this.vao = gl.createVertexArray();
-    gl.bindVertexArray(this.vao);
+
     const {
       cars,
       shopStart,
       occupancy,
-      carStart,
-      carEnd,
+
       data,
       groundEnd,
       groundDetails,
@@ -55,24 +102,21 @@ class BayRenderer {
       count,
     } = cityGeometry(scene);
     gatherCars(gl, this.main, cars);
-    gl.uniform1f(
-      gl.getUniformLocation(this.main, "coatRoughness"),
-      scene.材质?.find((m) => m.名称 === "车漆")?.粗糙度 ?? 0.19,
-    );
-    this.count = count;
+    this.cars = cars.map(([x, z, front]) => ({
+      position: [x, 0.8, z],
+      near: Math.abs(z) < 35,
+      placement: [x, z, front],
+    }));
+    this.updatePaint(scene);
+    this.staticCount = count;
     this.shopStart = shopStart;
     this.glowStart = glowStart;
     this.groundEnd = groundEnd;
     this.groundDetails = groundDetails;
-    const vbo = gl.createBuffer();
-    this.buffers.push(vbo);
-    gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
-    gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
-    for (let i = 0; i < 4; i++) {
-      gl.enableVertexAttribArray(i);
-      gl.vertexAttribPointer(i, i === 3 ? 1 : 3, gl.FLOAT, false, 40, i * 12);
-    }
-    gl.bindVertexArray(null);
+    this.geometry = resources.acquire(Symbol("district"), () =>
+      uploadGeometry(gl, data),
+    );
+    this.vao = this.geometry.value.vao;
     const rnd = coastRandom(this.cfg.种子),
       tex = this.newTexture(0, true);
     gl.texImage2D(
@@ -87,9 +131,7 @@ class BayRenderer {
       Uint8Array.from({ length: 65536 }, () => rnd() * 255),
     );
     this.noise = tex;
-    this.mirrorTarget = this.newFrame();
-    this.reflection = this.newTexture(1);
-    this.refDepth = gl.createRenderbuffer();
+
     this.shadowTarget = this.newFrame();
     this.shadow = this.newTexture(2);
     gl.texParameteri(
@@ -145,7 +187,49 @@ class BayRenderer {
     this.updateSun();
     this.renderShadow();
     this.benchDepth(shopStart);
-    this.captureStreet(carStart, carEnd);
+    this.count =
+      count +
+      this.cars.reduce((n, c) => n + this.models.get(c.near).value.count, 0);
+    this.captureStreet();
+  }
+  updatePaint(scene) {
+    const gl = this.gl,
+      paint = scene.材质?.find((m) => m.名称 === "车漆");
+    gl.useProgram(this.main);
+    gl.uniform1f(
+      gl.getUniformLocation(this.main, "coatRoughness"),
+      paint?.粗糙度 ?? 0.19,
+    );
+    this.cars.forEach((car, i) => {
+      const color = paint?.底色
+        ? parseInt(paint.底色.slice(1), 16)
+        : coupeColor(i);
+      car.paint = [color >> 16, (color >> 8) & 255, color & 255].map(
+        (v) => v / 255,
+      );
+    });
+  }
+  updateLook(scene) {
+    if (this.testing || this.key !== districtKey(scene)) return false;
+    this.cancelPhoto?.();
+    const prev = this.cfg,
+      next = coastConfig(scene.街区);
+    this.cfg = next;
+    this.updatePaint(scene);
+    if (prev.初始机位 !== next.初始机位) this.camera(next.初始机位);
+    const sun =
+      prev.太阳高度 !== next.太阳高度 || prev.太阳方位 !== next.太阳方位;
+    if (prev.画质 !== next.画质) this.high = next.画质 === "高";
+    if (sun || prev.画质 !== next.画质) {
+      this.updateSun();
+      this.renderShadow();
+    }
+    if (
+      sun ||
+      ["台灯", "磨损", "雾量", "湿度", "画质"].some((k) => prev[k] !== next[k])
+    )
+      this.captureStreet();
+    return true;
   }
   // Static perspective shadow, looking down from the task light at the worktop.
   benchDepth(start) {
@@ -181,10 +265,10 @@ class BayRenderer {
     g.bindFramebuffer(g.FRAMEBUFFER, null);
   }
   // Rasterize the surroundings once per scene; cars cannot reflect themselves.
-  captureStreet(carStart, carEnd) {
+  captureStreet() {
     const g = this.gl,
       size = 512;
-    const probe = g.createTexture(),
+    const probe = this.probe ?? g.createTexture(),
       target = g.createFramebuffer(),
       depth = g.createRenderbuffer();
     const saved = {
@@ -194,10 +278,14 @@ class BayRenderer {
       fov: this.fov,
       high: this.high,
     };
-    this.textures.push(probe);
+
     g.activeTexture(g.TEXTURE3);
     g.bindTexture(g.TEXTURE_CUBE_MAP, probe);
-    g.texStorage2D(g.TEXTURE_CUBE_MAP, 10, g.RGBA8, size, size);
+    if (!this.probe) {
+      this.probe = probe;
+      this.textures.push(probe);
+      g.texStorage2D(g.TEXTURE_CUBE_MAP, 10, g.RGBA8, size, size);
+    }
     g.texParameteri(
       g.TEXTURE_CUBE_MAP,
       g.TEXTURE_MIN_FILTER,
@@ -248,8 +336,7 @@ class BayRenderer {
         this.setUniforms(this.main, false, true);
         g.enable(g.DEPTH_TEST);
         g.bindVertexArray(this.vao);
-        g.drawArrays(g.TRIANGLES, 0, carStart);
-        g.drawArrays(g.TRIANGLES, carEnd, this.glowStart - carEnd);
+        g.drawArrays(g.TRIANGLES, 0, this.glowStart);
         g.bindVertexArray(null);
       }
     } finally {
@@ -282,12 +369,15 @@ class BayRenderer {
   dispose() {
     this.cancelPhoto?.();
     const g = this.gl;
-    this.buffers.forEach((t) => g.deleteBuffer(t));
+    this.geometry?.release();
+    this.mirror?.release();
+    for (const lease of this.models.values()) lease.release();
+    this.models.clear();
+    this.resources.trim();
     this.textures.forEach((t) => g.deleteTexture(t));
     this.frames.forEach((t) => g.deleteFramebuffer(t));
     this.programs.forEach((t) => g.deleteProgram(t));
-    g.deleteRenderbuffer(this.refDepth);
-    g.deleteVertexArray(this.vao);
+    delete this.canvas.dataset.photo;
   }
   camera(i) {
     this.shot = i;
@@ -323,7 +413,48 @@ class BayRenderer {
     if (g.checkFramebufferStatus(g.FRAMEBUFFER) !== g.FRAMEBUFFER_COMPLETE)
       throw Error("显卡无法创建街景渲染缓冲区");
   }
+  // Keep bodies required by any pass; shadow maps outlive the meshes that cast them.
+  scheduleCars(shadow = false) {
+    const needed = new Set();
+    for (const car of this.cars) {
+      car.visible = shadow || visibleSphere(this, car.position, 2.7);
+      car.reflected =
+        !shadow && this.high && visibleSphere(this, car.position, 2.7, true);
+      if (car.visible || car.reflected) needed.add(car.near);
+    }
+    for (const [near, lease] of this.models) {
+      if (!needed.has(near)) {
+        this.models.delete(near);
+        lease.release(true);
+      }
+    }
+    for (const near of needed) {
+      if (!this.models.has(near))
+        this.models.set(
+          near,
+          this.resources.acquire(near ? "coupe:near" : "coupe:far", () =>
+            uploadGeometry(this.gl, coupeGeometry(near)),
+          ),
+        );
+    }
+  }
+  drawCars(program, mirror) {
+    const g = this.gl,
+      placement = g.getUniformLocation(program, "placement"),
+      paint = g.getUniformLocation(program, "vehiclePaint");
+    for (const car of this.cars) {
+      if (!(mirror ? car.reflected : car.visible)) continue;
+      const model = this.models.get(car.near).value;
+      g.bindVertexArray(model.vao);
+      g.uniform3fv(placement, car.placement);
+      if (paint) g.uniform3fv(paint, car.paint);
+      g.drawArrays(g.TRIANGLES, 0, model.count);
+    }
+    g.uniform3f(placement, 0, 0, 0);
+    g.bindVertexArray(this.vao);
+  }
   renderShadow() {
+    this.scheduleCars(true);
     const g = this.gl,
       s = this.high ? 2048 : 1024;
     g.activeTexture(g.TEXTURE2);
@@ -363,6 +494,7 @@ class BayRenderer {
       this.groundDetails,
       this.glowStart - this.groundDetails,
     );
+    this.drawCars(this.depth, false);
     g.bindVertexArray(null);
     g.bindFramebuffer(g.FRAMEBUFFER, null);
   }
@@ -372,40 +504,74 @@ class BayRenderer {
       dpr = window.devicePixelRatio || 1,
       w = Math.max(1, Math.round(el.clientWidth * dpr)),
       h = Math.max(1, Math.round(el.clientHeight * dpr));
-    if (this.w === w && this.h === h) return;
-    this.w = el.width = w;
-    this.h = el.height = h;
-    g.activeTexture(g.TEXTURE1);
-    g.bindTexture(g.TEXTURE_2D, this.reflection);
-    g.texImage2D(
-      g.TEXTURE_2D,
-      0,
-      g.RGBA8,
-      w,
-      h,
-      0,
-      g.RGBA,
-      g.UNSIGNED_BYTE,
-      null,
-    );
-    g.bindFramebuffer(g.FRAMEBUFFER, this.mirrorTarget);
-    g.framebufferTexture2D(
-      g.FRAMEBUFFER,
-      g.COLOR_ATTACHMENT0,
-      g.TEXTURE_2D,
-      this.reflection,
-      0,
-    );
-    g.bindRenderbuffer(g.RENDERBUFFER, this.refDepth);
-    g.renderbufferStorage(g.RENDERBUFFER, g.DEPTH_COMPONENT24, w, h);
-    g.framebufferRenderbuffer(
-      g.FRAMEBUFFER,
-      g.DEPTH_ATTACHMENT,
-      g.RENDERBUFFER,
-      this.refDepth,
-    );
-    this.ensure();
-    g.bindFramebuffer(g.FRAMEBUFFER, null);
+    if (this.w !== w || this.h !== h) {
+      this.w = el.width = w;
+      this.h = el.height = h;
+    }
+    this.scheduleMirror(this.high);
+  }
+  scheduleMirror(required) {
+    const { gl: g, w, h } = this;
+    if (
+      this.mirror &&
+      (!required || this.mirror.value.w !== w || this.mirror.value.h !== h)
+    ) {
+      this.mirror.release();
+      this.mirror = null;
+    }
+    if (!required || this.mirror) return;
+    this.mirror = this.resources.acquire(Symbol("mirror"), () => {
+      const color = g.createTexture(),
+        target = g.createFramebuffer(),
+        depth = g.createRenderbuffer();
+      const dispose = () => {
+        g.deleteFramebuffer(target);
+        g.deleteRenderbuffer(depth);
+        g.deleteTexture(color);
+      };
+      try {
+        g.activeTexture(g.TEXTURE1);
+        g.bindTexture(g.TEXTURE_2D, color);
+        for (const p of [g.TEXTURE_MIN_FILTER, g.TEXTURE_MAG_FILTER])
+          g.texParameteri(g.TEXTURE_2D, p, g.LINEAR);
+        for (const p of [g.TEXTURE_WRAP_S, g.TEXTURE_WRAP_T])
+          g.texParameteri(g.TEXTURE_2D, p, g.CLAMP_TO_EDGE);
+        g.texImage2D(
+          g.TEXTURE_2D,
+          0,
+          g.RGBA8,
+          w,
+          h,
+          0,
+          g.RGBA,
+          g.UNSIGNED_BYTE,
+          null,
+        );
+        g.bindFramebuffer(g.FRAMEBUFFER, target);
+        g.framebufferTexture2D(
+          g.FRAMEBUFFER,
+          g.COLOR_ATTACHMENT0,
+          g.TEXTURE_2D,
+          color,
+          0,
+        );
+        g.bindRenderbuffer(g.RENDERBUFFER, depth);
+        g.renderbufferStorage(g.RENDERBUFFER, g.DEPTH_COMPONENT24, w, h);
+        g.framebufferRenderbuffer(
+          g.FRAMEBUFFER,
+          g.DEPTH_ATTACHMENT,
+          g.RENDERBUFFER,
+          depth,
+        );
+        this.ensure();
+        return { value: { color, target, w, h }, bytes: w * h * 8, dispose };
+      } catch (e) {
+        dispose();
+        throw e;
+      } finally {
+        g.bindFramebuffer(g.FRAMEBUFFER, null);
+      }
+    });
   }
   basis() {
     const { yaw: a, pitch: e } = this;
@@ -454,8 +620,14 @@ class BayRenderer {
   pass(mirror) {
     const g = this.gl;
     g.activeTexture(g.TEXTURE1);
-    g.bindTexture(g.TEXTURE_2D, mirror || this.lens ? this.noise : this.reflection);
-    g.bindFramebuffer(g.FRAMEBUFFER, mirror || this.lens ? this.mirrorTarget : null);
+    g.bindTexture(
+      g.TEXTURE_2D,
+      mirror || this.lens || !this.high ? this.noise : this.mirror.value.color,
+    );
+    g.bindFramebuffer(
+      g.FRAMEBUFFER,
+      mirror || this.lens ? this.mirror.value.target : null,
+    );
     g.viewport(0, 0, this.w, this.h);
     g.disable(g.CULL_FACE);
     g.disable(g.DEPTH_TEST);
@@ -467,11 +639,16 @@ class BayRenderer {
     g.bindVertexArray(this.vao);
     const start = this.lens ? this.shopStart : mirror ? this.groundDetails : 0;
     g.drawArrays(g.TRIANGLES, start, this.glowStart - start);
+    if (!this.lens) this.drawCars(this.main, mirror);
     if (this.high) {
       g.enable(g.BLEND);
       g.blendFunc(g.ONE, g.ONE);
       g.depthMask(false);
-      g.drawArrays(g.TRIANGLES, this.glowStart, this.count - this.glowStart);
+      g.drawArrays(
+        g.TRIANGLES,
+        this.glowStart,
+        this.staticCount - this.glowStart,
+      );
       g.depthMask(true);
       g.disable(g.BLEND);
     }
@@ -482,6 +659,7 @@ class BayRenderer {
     delete this.canvas.dataset.photo;
     this.resize();
     this.basis();
+    this.scheduleCars();
     if (this.high) this.pass(true);
     this.pass(false);
     this.canvas.dataset.triangles = this.count / 3;
@@ -624,8 +802,20 @@ function inspectMotor(bay) {
     );
     bay.programs.push(bay.photoProgram);
   }
-  const sum = g.createTexture(),
-    target = g.createFramebuffer();
+  bay.scheduleMirror(true);
+  const accumulation = bay.resources.acquire(Symbol("photo"), () => {
+    const sum = g.createTexture(),
+      target = g.createFramebuffer();
+    return {
+      value: { sum, target },
+      bytes: w * h * 8,
+      dispose() {
+        g.deleteTexture(sum);
+        g.deleteFramebuffer(target);
+      },
+    };
+  });
+  const { sum, target } = accumulation.value;
   const use = (tex) => {
     g.activeTexture(g.TEXTURE7);
     g.bindTexture(g.TEXTURE_2D, tex);
@@ -633,8 +823,8 @@ function inspectMotor(bay) {
   function release() {
     cancelAnimationFrame(handle);
     bay.cancelPhoto = null;
-    g.deleteTexture(sum);
-    g.deleteFramebuffer(target);
+    accumulation.release();
+    if (!bay.high) bay.scheduleMirror(false);
   }
   let handle = 0;
   {
@@ -682,7 +872,7 @@ function inspectMotor(bay) {
     bay.pass(false);
     bay.lens = null;
     bay.eye = eye;
-    use(bay.reflection);
+    use(bay.mirror.value.color);
     g.bindFramebuffer(g.FRAMEBUFFER, target);
     g.disable(g.DEPTH_TEST);
     g.enable(g.BLEND);
@@ -755,6 +945,15 @@ function bindBay(bay) {
       drag = null;
       inspectMotor(bay);
       return;
+    }
+    if (k === "m" && !e.repeat) {
+      const { bytes, idleBytes } = bay.resources.stats();
+      const el = document.getElementById("notice");
+      const msg = `网格与临时缓冲 ${(bytes / 1048576).toFixed(1)} MiB · 其中缓存 ${(idleBytes / 1048576).toFixed(1)} MiB · 可见候选 ${bay.cars.filter((v) => v.visible).length}/${bay.cars.length} 辆`;
+      el.textContent = msg;
+      setTimeout(() => {
+        if (el.textContent === msg) el.textContent = "";
+      }, 3500);
     }
     if (k === "b" && !e.repeat) {
       keys.clear();

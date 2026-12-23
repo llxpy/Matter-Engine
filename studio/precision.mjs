@@ -129,4 +129,41 @@ function precisionParts(vertex, point) {
   }
   return { lathe, bevel, socket };
 }
-export { precisionParts };
+// Sweep one continuous tube in the wall's Z/Y plane. Adjacent faces share
+// rings (including at the seam) so bends do not split into open cylinders.
+function cableLoop(vertex, [depth, y, x], rx, ry, radius, color, material) {
+  const steps = 48,
+    sides = 8,
+    tau = 2 * Math.PI;
+  const ring = (i) => {
+    const a = (tau * i) / steps,
+      u = Math.cos(a),
+      v = Math.sin(a);
+    const len = Math.hypot(ry * u, rx * v);
+    const nx = (ry * u) / len,
+      ny = (rx * v) / len;
+    return Array.from({ length: sides }, (_, j) => {
+      const b = (tau * j) / sides,
+        radial = Math.cos(b);
+      const n = [Math.sin(b), ny * radial, nx * radial];
+      return [coastAdd([depth, y + ry * v, x + rx * u], n, radius), n];
+    });
+  };
+  const emit = ([p, n]) => vertex(p, n, color, material);
+  const first = ring(0);
+  let prev = first;
+  for (let i = 1; i <= steps; i++) {
+    const next = i === steps ? first : ring(i);
+    for (let j = 0; j < sides; j++) {
+      const k = (j + 1) % sides;
+      emit(prev[j]);
+      emit(prev[k]);
+      emit(next[k]);
+      emit(prev[j]);
+      emit(next[k]);
+      emit(next[j]);
+    }
+    prev = next;
+  }
+}
+export { precisionParts, cableLoop };
